@@ -58,109 +58,46 @@ def _calculate_split_counts(
     return counts
 
 
-def _weighted_patient_partition(
-    patient_images: dict[int, list[str]],
+def _random_patient_partition(
+    patient_ids: Sequence[int],
     split_names: Sequence[SplitNames],
     patient_quotas: Sequence[int],
-    target_image_counts: Sequence[float],
     random_state: int,
-    number_of_trials: int = 100,
 ) -> dict[SplitNames, list[int]]:
     """
-    Assign patients to splits while respecting patient quotas and
-    approximately matching target image counts.
+    Randomly assign patients to splits with exact patient quotas.
+
+    Patients are shuffled with random_state and cut into consecutive
+    groups of the requested sizes. The number of images per patient is
+    not used, so every patient has the same chance to be placed in any
+    split, and different seeds give independent random splits.
     """
     if len(split_names) != len(patient_quotas):
         raise ValueError(
             "split_names and patient_quotas must have the same length."
         )
 
-    if len(split_names) != len(target_image_counts):
-        raise ValueError(
-            "split_names and target_image_counts must have the same length."
-        )
+    if any(quota < 0 for quota in patient_quotas):
+        raise ValueError("Patient quotas must not be negative.")
 
-    if sum(patient_quotas) != len(patient_images):
+    if sum(patient_quotas) != len(patient_ids):
         raise ValueError(
             "The patient quotas must sum to the number of patients."
         )
 
-    patients = list(patient_images.keys())
+    # Sort first, so that the result depends only on the patient IDs and
+    # random_state, not on the order of the input dictionary.
+    shuffled_patients = sorted(patient_ids)
+    random.Random(random_state).shuffle(shuffled_patients)
 
-    image_weights = {
-        patient_id: len(patient_images[patient_id])
-        for patient_id in patients
-    }
+    partition: dict[SplitNames, list[int]] = {}
+    start = 0
 
-    best_partition: dict[SplitNames, list[int]] | None = None
-    best_score = float("inf")
+    for split_name, quota in zip(split_names, patient_quotas):
+        partition[split_name] = shuffled_patients[start:start + quota]
+        start += quota
 
-    for trial in range(number_of_trials):
-        rng = random.Random(random_state + trial)
-
-        ordered_patients = sorted(
-            patients,
-            key=lambda patient_id: (
-                image_weights[patient_id],
-                rng.random(),
-            ),
-            reverse=True,
-        )
-
-        partition: dict[SplitNames, list[int]] = {
-            split_name: []
-            for split_name in split_names
-        }
-
-        current_image_counts: dict[SplitNames, int] = {
-            split_name: 0
-            for split_name in split_names
-        }
-
-        for patient_id in ordered_patients:
-            patient_weight = image_weights[patient_id]
-
-            available_splits = [
-                index
-                for index, split_name in enumerate(split_names)
-                if len(partition[split_name]) < patient_quotas[index]
-            ]
-
-            best_split_index = min(
-                available_splits,
-                key=lambda index: (
-                    abs(
-                        current_image_counts[split_names[index]]
-                        + patient_weight
-                        - target_image_counts[index]
-                    )
-                    / max(target_image_counts[index], 1.0),
-                    rng.random(),
-                ),
-            )
-
-            selected_split = split_names[best_split_index]
-
-            partition[selected_split].append(patient_id)
-            current_image_counts[selected_split] += patient_weight
-
-        score = sum(
-            abs(
-                current_image_counts[split_name]
-                - target_image_counts[index]
-            )
-            / max(target_image_counts[index], 1.0)
-            for index, split_name in enumerate(split_names)
-        )
-
-        if score < best_score:
-            best_score = score
-            best_partition = partition
-
-    if best_partition is None:
-        raise RuntimeError("Patient partitioning failed.")
-
-    return best_partition
+    return partition
 
 
 def _split_60_20_20(
@@ -168,32 +105,20 @@ def _split_60_20_20(
     random_state: int,
 ) -> dict[SplitNames, list[int]]:
     """
-    Split one dictionary independently into 60%, 20%, and 20%
-    patient-level subsets while balancing image counts.
+    Randomly split one dictionary into 60%, 20%, and 20% of its
+    patients (patient-level split).
     """
     split_names = tuple(SplitNames)
-    fractions = (0.60, 0.20, 0.20)
 
     patient_quotas = _calculate_split_counts(
         len(patient_images),
-        fractions,
+        (0.60, 0.20, 0.20),
     )
 
-    total_images = sum(
-        len(image_paths)
-        for image_paths in patient_images.values()
-    )
-
-    target_image_counts = [
-        total_images * fraction
-        for fraction in fractions
-    ]
-
-    return _weighted_patient_partition(
-        patient_images=patient_images,
+    return _random_patient_partition(
+        patient_ids=list(patient_images),
         split_names=split_names,
         patient_quotas=patient_quotas,
-        target_image_counts=target_image_counts,
         random_state=random_state,
     )
 
@@ -207,14 +132,15 @@ def _split_balanced_training(
     dict[SplitNames, list[int]],
 ]:
     """
-    Create balanced training sets.
+    Create training sets with an equal number of patients per class.
 
-    Both training sets contain 60% of the patient count from the
-    smaller dictionary. The selected subsets are also chosen to make
-    the image counts as similar as possible.
+    Both training sets contain 60% of the patient count of the smaller
+    dictionary. Patients are chosen at random; the number of images per
+    patient is not balanced (class balance by images is handled during
+    training, see balance_training in the data module).
 
-    Remaining patients from each dictionary are divided equally
-    between validation and test.
+    Remaining patients from each dictionary are divided equally between
+    validation and test.
     """
     smaller_patient_count = min(
         len(dictionary_a),
@@ -223,20 +149,6 @@ def _split_balanced_training(
 
     training_patient_count = round(
         0.60 * smaller_patient_count
-    )
-
-    total_images_a = sum(
-        len(paths)
-        for paths in dictionary_a.values()
-    )
-    total_images_b = sum(
-        len(paths)
-        for paths in dictionary_b.values()
-    )
-
-    common_training_image_target = min(
-        0.60 * total_images_a,
-        0.60 * total_images_b,
     )
 
     def split_one_dictionary(
@@ -252,28 +164,13 @@ def _split_balanced_training(
             (0.50, 0.50),
         )
 
-        total_images = sum(
-            len(paths)
-            for paths in patient_images.values()
-        )
-
-        remaining_image_target = max(
-            total_images - common_training_image_target,
-            0,
-        )
-
-        return _weighted_patient_partition(
-            patient_images=patient_images,
+        return _random_patient_partition(
+            patient_ids=list(patient_images),
             split_names=tuple(SplitNames),
             patient_quotas=(
                 training_patient_count,
                 validation_count,
                 test_count,
-            ),
-            target_image_counts=(
-                common_training_image_target,
-                remaining_image_target / 2,
-                remaining_image_target / 2,
             ),
             random_state=seed,
         )
@@ -581,6 +478,338 @@ def _path_reference(
     }
 
 
+###############################################################################
+#   DATASET IMAGES AND SEED SPLITS
+#
+#   One dataset version stores its images once and any number of seed
+#   splits that reference them:
+#
+#       data_path/
+#           version/
+#               images/                 converted images, shared by all seeds
+#               images.yaml             conversion information
+#
+#       config_path/
+#           version/
+#               seed_<N>/
+#                   config/
+#                       csv/
+#                           training.csv
+#                           validation.csv
+#                           test.csv
+#                       certificate.yaml
+#
+#   config_path and data_path may point to the same task directory.
+###############################################################################
+
+IMAGES_DIRECTORY_NAME = "images"
+IMAGES_INFO_FILENAME = "images.yaml"
+SEED_DIRECTORY_PREFIX = "seed_"
+
+
+def _validate_seed(seed: int) -> int:
+    """
+    Validate that seed is a non-negative integer.
+    """
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)):
+        raise TypeError(
+            f"seed must be an integer. Received: {seed!r}"
+        )
+
+    seed = int(seed)
+
+    if seed < 0:
+        raise ValueError(
+            f"seed must be a non-negative integer. Received: {seed}"
+        )
+
+    return seed
+
+
+def seed_directory_name(seed: int) -> str:
+    """
+    Return the directory name of one seed split: seed_<N>.
+    """
+    return f"{SEED_DIRECTORY_PREFIX}{_validate_seed(seed)}"
+
+
+def _image_filename(
+    source_path: Path,
+    converted: bool,
+) -> str:
+    """
+    Build the output filename of one source image.
+
+    The format is the same as in the previous dataset versions:
+
+        converted image:  {pid}_{sid}_{iid}.png
+        copied image:     {pid}_{sid}_{original file name}
+
+    pid is the patient folder, sid is the study folder, and iid is the
+    source file name without its extension.
+    """
+    pid = source_path.parent.parent.name
+    sid = source_path.parent.name
+
+    if converted:
+        return f"{pid}_{sid}_{source_path.stem}.png"
+
+    return f"{pid}_{sid}_{source_path.name}"
+
+
+def _conversion_info(
+    image_converting_function: Callable[[str | Path], np.ndarray] | None,
+) -> dict[str, object]:
+    """
+    Describe the image conversion for images.yaml and certificate.yaml.
+    """
+    return {
+        "enabled": image_converting_function is not None,
+        "function": (
+            getattr(
+                image_converting_function,
+                "__qualname__",
+                None,
+            )
+            if image_converting_function is not None
+            else None
+        ),
+    }
+
+
+def _read_images_info(
+    images_info_path: Path,
+) -> dict[str, object]:
+    """
+    Read images.yaml written by prepare_dataset_images.
+    """
+    with images_info_path.open(
+        "r",
+        encoding="utf-8",
+    ) as info_file:
+        content = yaml.safe_load(info_file)
+
+    if not isinstance(content, dict):
+        raise ValueError(
+            f"Invalid images information file: {images_info_path}"
+        )
+
+    return content
+
+
+def prepare_dataset_images(
+    dictionary_a: dict[int, list[str]],
+    dictionary_b: dict[int, list[str]],
+    data_path: str | Path,
+    version: str,
+    image_converting_function: Callable[[str | Path], np.ndarray] | None = None,
+    progress_every: int = 1000,
+) -> dict[str, list[str]]:
+    """
+    Convert (or copy) all images of one dataset version once.
+
+    dictionary_a represents the negative class, label 0.
+    dictionary_b represents the positive class, label 1.
+
+    Images are written to:
+
+        data_path / version / "images"
+
+    and the conversion information to:
+
+        data_path / version / "images.yaml"
+
+    Seed splits created later by split_datasets only reference these
+    images, so the slow conversion runs once per version, not once per
+    seed.
+
+    Images that already exist in the images directory are not converted
+    again. An interrupted run can therefore be restarted with the same
+    arguments. The conversion function of an existing version cannot be
+    changed: create a new version instead.
+
+    Images that cannot be read, converted, copied, or saved are skipped
+    and returned in the error report.
+
+    Returns
+    -------
+    dict[str, list[str]]
+        Source paths of failed images:
+        {"negative": [...], "positive": [...]}
+    """
+    version = _validate_version(version)
+
+    data_version_root = Path(data_path).expanduser() / version
+    images_root = data_version_root / IMAGES_DIRECTORY_NAME
+    images_info_path = data_version_root / IMAGES_INFO_FILENAME
+
+    conversion = _conversion_info(image_converting_function)
+    converted = image_converting_function is not None
+
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    if images_info_path.exists():
+        existing_info = _read_images_info(images_info_path)
+        existing_conversion = existing_info.get("image_conversion")
+
+        if existing_conversion != conversion:
+            raise ValueError(
+                "The images of this version were prepared with a "
+                f"different conversion: {existing_conversion}. "
+                f"Requested: {conversion}. Create a new version instead."
+            )
+
+        created_at = str(
+            existing_info.get("created_at", created_at)
+        )
+
+    images_root.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    error_report: dict[str, list[str]] = {
+        "negative": [],
+        "positive": [],
+    }
+
+    counts = {
+        class_name: {
+            "source": 0,
+            "converted_now": 0,
+            "already_present": 0,
+            "failed": 0,
+        }
+        for class_name in ("negative", "positive")
+    }
+
+    total_images = sum(
+        len(paths)
+        for dictionary in (dictionary_a, dictionary_b)
+        for paths in dictionary.values()
+    )
+    processed_images = 0
+
+    for class_name, patient_dictionary in (
+        ("negative", dictionary_a),
+        ("positive", dictionary_b),
+    ):
+        for source_paths in patient_dictionary.values():
+            for source_path_value in source_paths:
+                source_path = Path(source_path_value)
+                counts[class_name]["source"] += 1
+                processed_images += 1
+
+                destination_path = (
+                    images_root
+                    / _image_filename(source_path, converted)
+                )
+
+                if destination_path.is_file():
+                    counts[class_name]["already_present"] += 1
+                else:
+                    # Write to a temporary file first, so that an
+                    # interrupted run never leaves a broken image under
+                    # the final name.
+                    temporary_path = destination_path.with_name(
+                        destination_path.name + ".part"
+                    )
+
+                    try:
+                        if not source_path.is_file():
+                            raise FileNotFoundError(
+                                f"Image was not found: {source_path}"
+                            )
+
+                        if converted:
+                            image_array = _prepare_array_for_png(
+                                image_converting_function(source_path)
+                            )
+
+                            Image.fromarray(image_array).save(
+                                temporary_path,
+                                format="PNG",
+                            )
+                        else:
+                            shutil.copy2(
+                                source_path,
+                                temporary_path,
+                            )
+
+                        temporary_path.replace(destination_path)
+
+                    except Exception as error:
+                        if temporary_path.exists():
+                            temporary_path.unlink()
+
+                        error_report[class_name].append(
+                            str(source_path)
+                        )
+                        counts[class_name]["failed"] += 1
+
+                        print(
+                            f"Failed image: {source_path}. "
+                            f"Error: {error}"
+                        )
+
+                    else:
+                        counts[class_name]["converted_now"] += 1
+
+                if (
+                    progress_every > 0
+                    and processed_images % progress_every == 0
+                ):
+                    print(
+                        f"Processed images: "
+                        f"{processed_images} / {total_images}"
+                    )
+
+    total_counts = {
+        key: (
+            counts["negative"][key]
+            + counts["positive"][key]
+        )
+        for key in counts["negative"]
+    }
+
+    images_info = {
+        "schema_version": "1.0",
+        "version": version,
+        "created_at": created_at,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "image_conversion": conversion,
+        "filename_format": (
+            "{pid}_{sid}_{iid}.png"
+            if converted
+            else "{pid}_{sid}_{original file name}"
+        ),
+        "counts": {
+            "negative": counts["negative"],
+            "positive": counts["positive"],
+            "total": total_counts,
+        },
+    }
+
+    with images_info_path.open(
+        "w",
+        encoding="utf-8",
+    ) as info_file:
+        yaml.safe_dump(
+            images_info,
+            info_file,
+            sort_keys=False,
+            allow_unicode=True,
+        )
+
+    print(
+        f"Images ready: converted now {total_counts['converted_now']}, "
+        f"already present {total_counts['already_present']}, "
+        f"failed {total_counts['failed']}."
+    )
+
+    return error_report
+
+
 def split_datasets(
     dictionary_a: dict[int, list[str]],
     dictionary_b: dict[int, list[str]],
@@ -589,54 +818,47 @@ def split_datasets(
     config_path: str | Path,
     data_path: str | Path,
     version: str,
-    image_converting_function: Callable[[str | Path], np.ndarray] | None = None,
     random_state: int = 42,
 ) -> tuple[
     dict[BinaryClassDatasetSplitStatistic, int],
     dict[BinaryClassDatasetReadError, list[str]],
 ]:
     """
-    Split two image dictionaries and generate a versioned binary dataset.
+    Split two image dictionaries for one seed and write the split files.
+
+    The images must be prepared first with prepare_dataset_images,
+    using the same dictionaries, data_path, and version.
 
     dictionary_a represents the negative class, label 0.
     dictionary_b represents the positive class, label 1.
 
-    The generated structure is:
+    random_state is the split seed. The generated structure is:
 
         config_path/
             version/
-                config/
-                    csv/
-                        training.csv
-                        validation.csv
-                        test.csv
-                    certificate.yaml
+                seed_<random_state>/
+                    config/
+                        csv/
+                            training.csv
+                            validation.csv
+                            test.csv
+                        certificate.yaml
 
-        data_path/
-            version/
-                data/
-                    training/
-                    validation/
-                    test/
+    No images are copied. Filenames in the CSV files are relative to the
+    shared images directory:
 
-    config_path and data_path may point to the same task directory or
-    to different task directories.
+        data_path / version / "images"
 
-    Paths stored in CSV files are relative to:
-
-        data_path / version / "data"
-
-    If either version directory already exists, FileExistsError is
-    raised.
+    If the seed directory already exists, FileExistsError is raised.
+    Other seeds of the same version are not affected.
 
     Patient statistics contain the number of patients assigned to each
-    split. Image statistics contain only successfully saved images.
+    split. Image statistics contain only images present in the images
+    directory. Images missing there (for example, because their
+    conversion failed) are added to error_report.
 
-    Images that cannot be read, converted, copied, or saved are skipped
-    and added to error_report.
-
-    If a fatal error occurs after output creation begins, all version
-    directories created by this call are removed.
+    If a fatal error occurs after output creation begins, the seed
+    directory created by this call is removed.
 
     Returns
     -------
@@ -668,6 +890,7 @@ def split_datasets(
         raise ValueError("dataset_name must not be empty.")
 
     version = _validate_version(version)
+    random_state = _validate_seed(random_state)
 
     overlapping_patients = set(dictionary_a) & set(dictionary_b)
 
@@ -687,31 +910,36 @@ def split_datasets(
     config_path = Path(config_path).expanduser()
     data_path = Path(data_path).expanduser()
 
-    config_version_root = config_path / version
     data_version_root = data_path / version
+    images_root = data_version_root / IMAGES_DIRECTORY_NAME
+    images_info_path = data_version_root / IMAGES_INFO_FILENAME
 
-    config_version_resolved = config_version_root.resolve()
-    data_version_resolved = data_version_root.resolve()
-
-    if config_version_root.exists():
-        raise FileExistsError(
-            f"Configuration version already exists: "
-            f"{config_version_root}"
+    if not images_root.is_dir() or not images_info_path.is_file():
+        raise FileNotFoundError(
+            f"Prepared images were not found in {data_version_root}. "
+            "Run prepare_dataset_images for this version first."
         )
 
-    if (
-        data_version_resolved != config_version_resolved
-        and data_version_root.exists()
-    ):
+    images_info = _read_images_info(images_info_path)
+    conversion = images_info.get("image_conversion", {})
+    converted = bool(
+        isinstance(conversion, dict)
+        and conversion.get("enabled")
+    )
+
+    seed_root = (
+        config_path
+        / version
+        / seed_directory_name(random_state)
+    )
+
+    if seed_root.exists():
         raise FileExistsError(
-            f"Data version already exists: "
-            f"{data_version_root}"
+            f"Seed split already exists: {seed_root}"
         )
 
-    config_root = config_version_root / "config"
+    config_root = seed_root / "config"
     csv_root = config_root / "csv"
-
-    data_root = data_version_root / "data"
 
     split_names = tuple(SplitNames)
 
@@ -736,105 +964,36 @@ def split_datasets(
         tuple[SplitNames, int],
         BinaryClassDatasetSplitStatistic,
     ] = {
-        (
-            SplitNames.TRAINING,
-            1,
-        ): BinaryClassDatasetSplitStatistic.TRAIN_POSITIVE_PATIENT_NUM,
-
-        (
-            SplitNames.TRAINING,
-            0,
-        ): BinaryClassDatasetSplitStatistic.TRAIN_NEGATIVE_PATIENT_NUM,
-
-        (
-            SplitNames.VALIDATION,
-            1,
-        ): BinaryClassDatasetSplitStatistic.VALIDATION_POSITIVE_PATIENT_NUM,
-
-        (
-            SplitNames.VALIDATION,
-            0,
-        ): BinaryClassDatasetSplitStatistic.VALIDATION_NEGATIVE_PATIENT_NUM,
-
-        (
-            SplitNames.TEST,
-            1,
-        ): BinaryClassDatasetSplitStatistic.TEST_POSITIVE_PATIENT_NUM,
-
-        (
-            SplitNames.TEST,
-            0,
-        ): BinaryClassDatasetSplitStatistic.TEST_NEGATIVE_PATIENT_NUM,
+        (SplitNames.TRAINING, 1): BinaryClassDatasetSplitStatistic.TRAIN_POSITIVE_PATIENT_NUM,
+        (SplitNames.TRAINING, 0): BinaryClassDatasetSplitStatistic.TRAIN_NEGATIVE_PATIENT_NUM,
+        (SplitNames.VALIDATION, 1): BinaryClassDatasetSplitStatistic.VALIDATION_POSITIVE_PATIENT_NUM,
+        (SplitNames.VALIDATION, 0): BinaryClassDatasetSplitStatistic.VALIDATION_NEGATIVE_PATIENT_NUM,
+        (SplitNames.TEST, 1): BinaryClassDatasetSplitStatistic.TEST_POSITIVE_PATIENT_NUM,
+        (SplitNames.TEST, 0): BinaryClassDatasetSplitStatistic.TEST_NEGATIVE_PATIENT_NUM,
     }
 
     image_statistic_keys: dict[
         tuple[SplitNames, int],
         BinaryClassDatasetSplitStatistic,
     ] = {
-        (
-            SplitNames.TRAINING,
-            1,
-        ): BinaryClassDatasetSplitStatistic.TRAIN_POSITIVE_IMAGE_NUM,
-
-        (
-            SplitNames.TRAINING,
-            0,
-        ): BinaryClassDatasetSplitStatistic.TRAIN_NEGATIVE_IMAGE_NUM,
-
-        (
-            SplitNames.VALIDATION,
-            1,
-        ): BinaryClassDatasetSplitStatistic.VALIDATION_POSITIVE_IMAGE_NUM,
-
-        (
-            SplitNames.VALIDATION,
-            0,
-        ): BinaryClassDatasetSplitStatistic.VALIDATION_NEGATIVE_IMAGE_NUM,
-
-        (
-            SplitNames.TEST,
-            1,
-        ): BinaryClassDatasetSplitStatistic.TEST_POSITIVE_IMAGE_NUM,
-
-        (
-            SplitNames.TEST,
-            0,
-        ): BinaryClassDatasetSplitStatistic.TEST_NEGATIVE_IMAGE_NUM,
+        (SplitNames.TRAINING, 1): BinaryClassDatasetSplitStatistic.TRAIN_POSITIVE_IMAGE_NUM,
+        (SplitNames.TRAINING, 0): BinaryClassDatasetSplitStatistic.TRAIN_NEGATIVE_IMAGE_NUM,
+        (SplitNames.VALIDATION, 1): BinaryClassDatasetSplitStatistic.VALIDATION_POSITIVE_IMAGE_NUM,
+        (SplitNames.VALIDATION, 0): BinaryClassDatasetSplitStatistic.VALIDATION_NEGATIVE_IMAGE_NUM,
+        (SplitNames.TEST, 1): BinaryClassDatasetSplitStatistic.TEST_POSITIVE_IMAGE_NUM,
+        (SplitNames.TEST, 0): BinaryClassDatasetSplitStatistic.TEST_NEGATIVE_IMAGE_NUM,
     }
 
     error_report_keys: dict[
         tuple[SplitNames, int],
         BinaryClassDatasetReadError,
     ] = {
-        (
-            SplitNames.TRAINING,
-            1,
-        ): BinaryClassDatasetReadError.TRAIN_POSITIVE,
-
-        (
-            SplitNames.TRAINING,
-            0,
-        ): BinaryClassDatasetReadError.TRAIN_NEGATIVE,
-
-        (
-            SplitNames.VALIDATION,
-            1,
-        ): BinaryClassDatasetReadError.VALIDATION_POSITIVE,
-
-        (
-            SplitNames.VALIDATION,
-            0,
-        ): BinaryClassDatasetReadError.VALIDATION_NEGATIVE,
-
-        (
-            SplitNames.TEST,
-            1,
-        ): BinaryClassDatasetReadError.TEST_POSITIVE,
-
-        (
-            SplitNames.TEST,
-            0,
-        ): BinaryClassDatasetReadError.TEST_NEGATIVE,
+        (SplitNames.TRAINING, 1): BinaryClassDatasetReadError.TRAIN_POSITIVE,
+        (SplitNames.TRAINING, 0): BinaryClassDatasetReadError.TRAIN_NEGATIVE,
+        (SplitNames.VALIDATION, 1): BinaryClassDatasetReadError.VALIDATION_POSITIVE,
+        (SplitNames.VALIDATION, 0): BinaryClassDatasetReadError.VALIDATION_NEGATIVE,
+        (SplitNames.TEST, 1): BinaryClassDatasetReadError.TEST_POSITIVE,
+        (SplitNames.TEST, 0): BinaryClassDatasetReadError.TEST_NEGATIVE,
     }
 
     split_report: dict[
@@ -854,20 +1013,15 @@ def split_datasets(
     }
 
     # Patient counts are based on the split assignment, regardless of
-    # whether all images can later be processed.
+    # whether all images are available.
     for label, patient_splits in (
         (0, splits_a),
         (1, splits_b),
     ):
         for split_name in split_names:
-            statistic_key = patient_statistic_keys[
-                split_name,
-                label,
-            ]
-
-            split_report[statistic_key] = len(
-                patient_splits[split_name]
-            )
+            split_report[
+                patient_statistic_keys[split_name, label]
+            ] = len(patient_splits[split_name])
 
     csv_rows: dict[
         SplitNames,
@@ -877,183 +1031,53 @@ def split_datasets(
         for split_name in split_names
     }
 
-    created_version_roots: list[Path] = []
+    for label, patient_dictionary, patient_splits in (
+        (0, dictionary_a, splits_a),
+        (1, dictionary_b, splits_b),
+    ):
+        for split_name in split_names:
+            image_statistic_key = image_statistic_keys[split_name, label]
+            error_report_key = error_report_keys[split_name, label]
+
+            for patient_id in patient_splits[split_name]:
+                for source_path_value in patient_dictionary[patient_id]:
+                    source_path = Path(source_path_value)
+                    filename = _image_filename(source_path, converted)
+
+                    if not (images_root / filename).is_file():
+                        error_report[error_report_key].append(
+                            str(source_path)
+                        )
+                        continue
+
+                    split_report[image_statistic_key] += 1
+
+                    # Relative to data_path / version / "images".
+                    csv_rows[split_name].append(
+                        {
+                            "filename": filename,
+                            "label": label,
+                        }
+                    )
+
+    seed_root_created = False
 
     try:
-        # Create the configuration version directory.
-        config_version_root.mkdir(
+        seed_root.mkdir(
             parents=True,
             exist_ok=False,
         )
-
-        created_version_roots.append(
-            config_version_root
-        )
-
-        # When config_path and data_path are different, create a second
-        # independent version directory for the image data.
-        if data_version_resolved != config_version_resolved:
-            data_version_root.mkdir(
-                parents=True,
-                exist_ok=False,
-            )
-
-            created_version_roots.append(
-                data_version_root
-            )
+        seed_root_created = True
 
         csv_root.mkdir(
             parents=True,
             exist_ok=False,
         )
 
-        for split_name in split_names:
-            (
-                data_root
-                / split_name.value
-            ).mkdir(
-                parents=True,
-                exist_ok=False,
-            )
-
-        for label, patient_dictionary, patient_splits in (
-            (0, dictionary_a, splits_a),
-            (1, dictionary_b, splits_b),
-        ):
-            for split_name in split_names:
-                destination_folder = (
-                    data_root
-                    / split_name.value
-                )
-
-                image_statistic_key = image_statistic_keys[
-                    split_name,
-                    label,
-                ]
-
-                error_report_key = error_report_keys[
-                    split_name,
-                    label,
-                ]
-
-                for patient_id in patient_splits[split_name]:
-                    source_paths = patient_dictionary[
-                        patient_id
-                    ]
-
-                    for source_path_value in source_paths:
-                        source_path = Path(
-                            source_path_value
-                        )
-
-                        destination_path: Path | None = None
-
-                        try:
-                            if not source_path.is_file():
-                                raise FileNotFoundError(
-                                    f"Image was not found: "
-                                    f"{source_path}"
-                                )
-
-                            pid = (
-                                source_path
-                                .parent
-                                .parent
-                                .name
-                            )
-
-                            sid = source_path.parent.name
-                            iid = source_path.stem
-
-                            if image_converting_function is None:
-                                destination_path = (
-                                    destination_folder
-                                    / (
-                                        f"{pid}_{sid}_"
-                                        f"{source_path.name}"
-                                    )
-                                )
-
-                                shutil.copy2(
-                                    source_path,
-                                    destination_path,
-                                )
-
-                            else:
-                                destination_path = (
-                                    destination_folder
-                                    / f"{pid}_{sid}_{iid}.png"
-                                )
-
-                                image_array = (
-                                    image_converting_function(
-                                        source_path
-                                    )
-                                )
-
-                                image_array = (
-                                    _prepare_array_for_png(
-                                        image_array
-                                    )
-                                )
-
-                                Image.fromarray(
-                                    image_array
-                                ).save(
-                                    destination_path
-                                )
-
-                        except Exception as error:
-                            # Remove a partially created output file.
-                            if (
-                                destination_path is not None
-                                and destination_path.exists()
-                            ):
-                                destination_path.unlink()
-
-                            error_report[
-                                error_report_key
-                            ].append(
-                                str(source_path)
-                            )
-
-                            print(
-                                f"Failed image: {source_path}. "
-                                f"Error: {error}"
-                            )
-
-                            continue
-
-                        # This point is reached only after successful
-                        # copying or PNG generation.
-                        split_report[
-                            image_statistic_key
-                        ] += 1
-
-                        # Store the path relative to:
-                        #
-                        #     data_path / version / data
-                        relative_filename = (
-                            destination_path
-                            .relative_to(data_root)
-                            .as_posix()
-                        )
-
-                        csv_rows[split_name].append(
-                            {
-                                "filename": relative_filename,
-                                "label": label,
-                            }
-                        )
-
         csv_paths: dict[SplitNames, Path] = {}
 
         for split_name in split_names:
-            csv_path = (
-                csv_root
-                / f"{split_name.value}.csv"
-            )
-
+            csv_path = csv_root / f"{split_name.value}.csv"
             csv_paths[split_name] = csv_path
 
             with csv_path.open(
@@ -1070,100 +1094,62 @@ def split_datasets(
                 )
 
                 writer.writeheader()
-                writer.writerows(
-                    csv_rows[split_name]
-                )
+                writer.writerows(csv_rows[split_name])
 
-        # Build per-split information for certificate.yaml.
-        split_certificate: dict[
-            str,
-            dict[str, object],
-        ] = {}
+        def _class_counts(
+            values: dict[int, int],
+        ) -> dict[str, int]:
+            return {
+                "negative": values[0],
+                "positive": values[1],
+                "total": values[0] + values[1],
+            }
+
+        split_certificate: dict[str, dict[str, object]] = {}
 
         for split_name in split_names:
-            negative_patient_count = split_report[
-                patient_statistic_keys[
-                    split_name,
-                    0,
-                ]
-            ]
-
-            positive_patient_count = split_report[
-                patient_statistic_keys[
-                    split_name,
-                    1,
-                ]
-            ]
-
-            negative_image_count = split_report[
-                image_statistic_keys[
-                    split_name,
-                    0,
-                ]
-            ]
-
-            positive_image_count = split_report[
-                image_statistic_keys[
-                    split_name,
-                    1,
-                ]
-            ]
-
-            negative_error_count = len(
-                error_report[
-                    error_report_keys[
-                        split_name,
-                        0,
-                    ]
-                ]
-            )
-
-            positive_error_count = len(
-                error_report[
-                    error_report_keys[
-                        split_name,
-                        1,
-                    ]
-                ]
-            )
-
-            split_certificate[
-                split_name.value
-            ] = {
+            split_certificate[split_name.value] = {
                 "csv": (
                     Path("csv")
                     / csv_paths[split_name].name
                 ).as_posix(),
 
-                # This directory is relative to data_root.
-                "data_directory": split_name.value,
+                # All splits share the images directory (data_root).
+                "data_directory": ".",
 
-                "patients": {
-                    "negative": negative_patient_count,
-                    "positive": positive_patient_count,
-                    "total": (
-                        negative_patient_count
-                        + positive_patient_count
-                    ),
-                },
+                "patients": _class_counts({
+                    label: split_report[
+                        patient_statistic_keys[split_name, label]
+                    ]
+                    for label in (0, 1)
+                }),
 
-                "images": {
-                    "negative": negative_image_count,
-                    "positive": positive_image_count,
-                    "total": (
-                        negative_image_count
-                        + positive_image_count
-                    ),
-                },
+                "images": _class_counts({
+                    label: split_report[
+                        image_statistic_keys[split_name, label]
+                    ]
+                    for label in (0, 1)
+                }),
 
-                "failed_images": {
-                    "negative": negative_error_count,
-                    "positive": positive_error_count,
-                    "total": (
-                        negative_error_count
-                        + positive_error_count
-                    ),
-                },
+                "failed_images": _class_counts({
+                    label: len(
+                        error_report[
+                            error_report_keys[split_name, label]
+                        ]
+                    )
+                    for label in (0, 1)
+                }),
+            }
+
+        def _total(
+            per_split: str,
+        ) -> dict[str, int]:
+            return {
+                key: sum(
+                    split_certificate[split_name.value][per_split][key]
+                    for split_name in split_names
+                )
+                for key in ("negative", "positive", "total")
             }
 
         source_image_counts = {
@@ -1182,70 +1168,13 @@ def split_datasets(
             + source_image_counts["positive"]
         )
 
-        saved_image_counts = {
-            "negative": sum(
-                split_report[
-                    image_statistic_keys[
-                        split_name,
-                        0,
-                    ]
-                ]
-                for split_name in split_names
-            ),
-
-            "positive": sum(
-                split_report[
-                    image_statistic_keys[
-                        split_name,
-                        1,
-                    ]
-                ]
-                for split_name in split_names
-            ),
-        }
-
-        saved_image_counts["total"] = (
-            saved_image_counts["negative"]
-            + saved_image_counts["positive"]
-        )
-
-        failed_image_counts = {
-            "negative": sum(
-                len(
-                    error_report[
-                        error_report_keys[
-                            split_name,
-                            0,
-                        ]
-                    ]
-                )
-                for split_name in split_names
-            ),
-
-            "positive": sum(
-                len(
-                    error_report[
-                        error_report_keys[
-                            split_name,
-                            1,
-                        ]
-                    ]
-                )
-                for split_name in split_names
-            ),
-        }
-
-        failed_image_counts["total"] = (
-            failed_image_counts["negative"]
-            + failed_image_counts["positive"]
-        )
-
         certificate = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
 
             "dataset": {
                 "name": dataset_name,
                 "version": version,
+                "seed": random_state,
                 "task_type": "binary_classification",
                 "created_at": datetime.now(
                     timezone.utc
@@ -1257,7 +1186,6 @@ def split_datasets(
                     "label": 0,
                     "source": "dictionary_a",
                 },
-
                 "positive": {
                     "label": 1,
                     "source": "dictionary_b",
@@ -1267,24 +1195,8 @@ def split_datasets(
             "generation": {
                 "split_type": split_type.value,
                 "random_state": random_state,
-
-                "image_conversion": {
-                    "enabled": (
-                        image_converting_function
-                        is not None
-                    ),
-
-                    "function": (
-                        getattr(
-                            image_converting_function,
-                            "__qualname__",
-                            None,
-                        )
-                        if image_converting_function
-                        is not None
-                        else None
-                    ),
-                },
+                "image_conversion": conversion,
+                "filename_format": images_info.get("filename_format"),
             },
 
             "storage": {
@@ -1294,10 +1206,10 @@ def split_datasets(
                     config_root,
                 ),
 
-                # Relative when possible, absolute on different Windows
-                # drives.
+                # Shared images directory of the version. Relative when
+                # possible, absolute on different Windows drives.
                 "data_root": _path_reference(
-                    data_root,
+                    images_root,
                     config_root,
                 ),
 
@@ -1320,17 +1232,12 @@ def split_datasets(
                 },
 
                 "source_images": source_image_counts,
-                "saved_images": saved_image_counts,
-                "failed_images": failed_image_counts,
+                "saved_images": _total("images"),
+                "failed_images": _total("failed_images"),
             },
         }
 
-        certificate_path = (
-            config_root
-            / "certificate.yaml"
-        )
-
-        with certificate_path.open(
+        with (config_root / "certificate.yaml").open(
             "w",
             encoding="utf-8",
         ) as certificate_file:
@@ -1342,14 +1249,9 @@ def split_datasets(
             )
 
     except Exception:
-        # Remove only version directories created by this function.
-        for created_root in reversed(
-            created_version_roots
-        ):
-            if created_root.exists():
-                shutil.rmtree(
-                    created_root
-                )
+        # Remove only the seed directory created by this call.
+        if seed_root_created and seed_root.exists():
+            shutil.rmtree(seed_root)
 
         raise
 

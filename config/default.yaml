@@ -6,17 +6,27 @@ DB_root: E:\003.DataBase\001.Xray-Harmonization
 DB_name: mimic-iv-v3.1.db
 SQL_script_name: create_hosp_sqlite.sql
 
-AP_DETECTION_CONFIG: datasets\ap-detection
-AP_DETECTION_DATA: datasets\ap-detection
+AP_DETECTION_CONFIG: E:\004.cohorts\Xray-Harmonization\ap-detection
+AP_DETECTION_DATA: E:\004.cohorts\Xray-Harmonization\ap-detection
 AP_DETECTION_VERSION: v1.0.0
-D90_ATELECTASIS_DIAGNOSING_DATASET: datasets\atelectasis\d90
-D90_CARDIOMEGALITY_DIAGNOSING_DATASET: datasets\cardiomegality\d90
-D90_PLEURAL_EFFUSION_DIAGNOSING_DATASET: datasets\pleural-effusion\d90
-D110_ATELECTASIS_DIAGNOSING_DATASET: datasets\atelectasis\d110
-D110_CARDIOMEGALITY_DIAGNOSING_DATASET: datasets\cardiomegality\d110
-D110_PLEURAL_EFFUSION_DIAGNOSING_DATASET: datasets\pleural-effusion\d110
-S120_ATELECTASIS_DIAGNOSING_DATASET: datasets\atelectasis\s120
-S120_CARDIOMEGALITY_DIAGNOSING_DATASET: datasets\cardiomegality\s120
-S120_PLEURAL_EFFUSION_DIAGNOSING_DATASET: datasets\pleural-effusion\s120
+AP_DETECTION_SEED: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+D90_ATELECTASIS_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\atelectasis\d90
+
+D90_CARDIOMEGALITY_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\cardiomegality\d90
+
+D90_PLEURAL_EFFUSION_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\pleural-effusion\d90
+
+D110_ATELECTASIS_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\atelectasis\d110
+
+D110_CARDIOMEGALITY_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\cardiomegality\d110
+
+D110_PLEURAL_EFFUSION_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\pleural-effusion\d110
+
+S120_ATELECTASIS_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\atelectasis\s120
+
+S120_CARDIOMEGALITY_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\cardiomegality\s120
+
+S120_PLEURAL_EFFUSION_DIAGNOSING_DATASET: E:\004.cohorts\X-Harmonization\\pleural-effusion\s120
 
 

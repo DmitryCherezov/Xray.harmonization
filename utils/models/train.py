@@ -30,6 +30,7 @@ def main() -> None:
         dataset_name="d110_s120_PA_acquisition_parameters_detection",
         task="ap-detection",
         version="v1.0.0",
+        seed=settings.ap_detection_seed[0],
     )
 
     data_module = ImageClassificationDataModule(

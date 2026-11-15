@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 import sqlite3
 import pandas as pd
@@ -1036,3 +1037,147 @@ def population_mAs_statistics(
 
 
 
+###############################################################################
+#   POPULATION OF A DATASET SPLIT
+###############################################################################
+
+# Image filenames in dataset CSV files: {pid}_{sid}_{iid}.png,
+# for example p10000032_s50414267_<image id>.png.
+_DATASET_FILENAME_PATTERN = re.compile(r"^p(\d+)_s\d+_")
+
+# SQLite limits the number of parameters in one query.
+_SQLITE_PARAMETER_CHUNK = 900
+
+
+def get_dataset_split_demographics(
+    dataset,
+    db_path: str | Path,
+) -> pd.DataFrame:
+    """
+    Collect sex and age of every unique patient in one dataset split.
+
+    dataset is a DatasetVersion from utils.data_repository_utils, for
+    example dataset_catalog.get(..., seed=1). Patient IDs are read from
+    the image filenames in its training, validation, and test CSV files.
+    Sex and age are read from the patients table of the database.
+
+    Age is anchor_age: the age of the patient in the anchor year of
+    MIMIC-IV, not the age at the time of the X-ray study. Patients older
+    than 89 have anchor_age 91 in MIMIC-IV.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per unique patient with columns:
+            split       training / validation / test
+            label       0 (negative) or 1 (positive)
+            subject_id
+            gender      "M", "F", or None if not defined
+            anchor_age  integer age, or None if not defined
+    """
+    from utils.templates_split import SplitNames
+
+    rows: list[dict[str, object]] = []
+
+    for split_name in SplitNames:
+        csv_path = dataset.get_split(split_name).csv_path
+        split_df = pd.read_csv(csv_path)
+
+        for filename, label in zip(
+            split_df["filename"],
+            split_df["label"],
+        ):
+            match = _DATASET_FILENAME_PATTERN.match(
+                Path(str(filename)).name
+            )
+
+            if match is None:
+                raise ValueError(
+                    "Cannot read the patient ID from the image filename "
+                    f"{filename!r} in {csv_path}. Expected format: "
+                    "p<subject_id>_s<study_id>_<image_id>.png"
+                )
+
+            rows.append(
+                {
+                    "split": split_name.value,
+                    "label": int(label),
+                    "subject_id": int(match.group(1)),
+                }
+            )
+
+    patients_df = pd.DataFrame(
+        rows,
+        columns=["split", "label", "subject_id"],
+    ).drop_duplicates()
+
+    duplicated = patients_df["subject_id"].duplicated(keep=False)
+
+    if duplicated.any():
+        examples = sorted(
+            patients_df.loc[duplicated, "subject_id"].unique()
+        )[:10]
+
+        raise ValueError(
+            "Some patients appear in more than one split or class: "
+            f"{examples}"
+        )
+
+    subject_ids = patients_df["subject_id"].tolist()
+    demographic_parts: list[pd.DataFrame] = []
+
+    with sqlite3.connect(db_path) as conn:
+        for start in range(0, len(subject_ids), _SQLITE_PARAMETER_CHUNK):
+            chunk = subject_ids[start:start + _SQLITE_PARAMETER_CHUNK]
+            placeholders = ", ".join("?" for _ in chunk)
+
+            demographic_parts.append(
+                pd.read_sql_query(
+                    f"""
+                        SELECT subject_id, gender, anchor_age
+                        FROM patients
+                        WHERE subject_id IN ({placeholders})
+                    """,
+                    conn,
+                    params=chunk,
+                )
+            )
+
+    demographics_df = (
+        pd.concat(demographic_parts, ignore_index=True)
+        if demographic_parts
+        else pd.DataFrame(columns=["subject_id", "gender", "anchor_age"])
+    )
+
+    result = patients_df.merge(
+        demographics_df,
+        on="subject_id",
+        how="left",
+    )
+
+    gender = result["gender"].astype("string").str.strip().str.upper()
+    result["gender"] = gender.where(gender.isin(["M", "F"]), None)
+    result["gender"] = result["gender"].astype(object).where(
+        result["gender"].notna(),
+        None,
+    )
+
+    age = pd.to_numeric(result["anchor_age"], errors="coerce")
+    result["anchor_age"] = age.astype("Int64").astype(object).where(
+        age.notna(),
+        None,
+    )
+
+    split_order = {
+        split_name.value: index
+        for index, split_name in enumerate(SplitNames)
+    }
+
+    return result.sort_values(
+        by=["split", "label", "subject_id"],
+        key=lambda column: (
+            column.map(split_order)
+            if column.name == "split"
+            else column
+        ),
+    ).reset_index(drop=True)

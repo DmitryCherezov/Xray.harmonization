@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 from xml.sax.saxutils import escape
 
+import numpy as np
 import pandas as pd
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
@@ -19,6 +20,7 @@ from reportlab.platypus import (
     Table,
     TableStyle,
     PageBreak,
+    Image,
 )
 
 from utils.templates_split import (
@@ -1490,3 +1492,717 @@ def generate_binary_dataset_pdf_report(
                 pass
 
         raise
+
+
+
+###############################################################################
+#   POPULATION REPORT (AGE-SEX PYRAMIDS)
+###############################################################################
+
+# Lower edges of the age groups: 18-19, 20-24, ..., 85-89, 90+.
+# MIMIC-IV stores patients older than 89 with anchor_age 91, so the last
+# group is open.
+DEFAULT_AGE_GROUP_EDGES: tuple[int, ...] = (18,) + tuple(range(20, 95, 5))
+
+_SPLIT_TITLES = {
+    "training": "Training",
+    "validation": "Validation",
+    "test": "Test",
+}
+
+_MALE_COLOR = "#4C72B0"
+_FEMALE_COLOR = "#DD8452"
+
+# Width and height in inches; chosen to fill one portrait A4 page.
+_PYRAMID_FIGURE_SIZE = (10.6, 14.4)
+
+_SUMMARY_HEADERS = {
+    "split": "Split",
+    "class": "Class",
+    "patients": "Patients",
+    "not_defined": "Not defined",
+    "male": "Male, n (%)",
+    "female": "Female, n (%)",
+    "age_mean": "Age, mean ± SD",
+    "age_median": "Age, median [IQR]",
+    "age_range": "Age range",
+}
+
+_TESTS_HEADERS = {
+    "split": "Split",
+    "sex_p": "Sex: chi-square p",
+    "sex_smd": "Sex: SMD",
+    "age_p": "Age: Mann–Whitney p",
+    "age_smd": "Age: SMD",
+}
+
+
+def _wrapped_table(
+    df: pd.DataFrame,
+    headers: Mapping[str, str],
+    column_widths: Sequence[float],
+) -> Table:
+    """
+    Build a table whose header and cells wrap inside fixed column widths.
+    """
+    styles = getSampleStyleSheet()
+
+    cell_style = ParagraphStyle(
+        name="PopulationTableCell",
+        parent=styles["Normal"],
+        fontSize=7.5,
+        leading=9,
+        alignment=TA_CENTER,
+    )
+
+    header_style = ParagraphStyle(
+        name="PopulationTableHeader",
+        parent=cell_style,
+        fontName="Helvetica-Bold",
+    )
+
+    table_data = [
+        [
+            Paragraph(escape(headers[column]), header_style)
+            for column in headers
+        ]
+    ]
+
+    for _, row in df.iterrows():
+        table_data.append(
+            [
+                Paragraph(escape(str(row[column])), cell_style)
+                for column in headers
+            ]
+        )
+
+    table = Table(
+        table_data,
+        colWidths=list(column_widths),
+        repeatRows=1,
+        hAlign="LEFT",
+    )
+
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
+                ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("LEFTPADDING", (0, 0), (-1, -1), 3),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+            ]
+        )
+    )
+
+    return table
+
+
+def _age_group_labels(
+    edges: Sequence[int],
+) -> list[str]:
+    """
+    Build labels such as 18-19, 20-24, ..., 90+ from lower group edges.
+    """
+    labels = [
+        f"{low}–{high - 1}"
+        for low, high in zip(edges[:-1], edges[1:])
+    ]
+    labels.append(f"{edges[-1]}+")
+    return labels
+
+
+def _assign_age_groups(
+    ages: pd.Series,
+    edges: Sequence[int],
+) -> pd.Series:
+    """
+    Assign every age to an age-group label.
+    """
+    ages = pd.to_numeric(ages)
+
+    if (ages < edges[0]).any():
+        raise ValueError(
+            f"Some ages are below the first age group ({edges[0]}): "
+            f"{sorted(ages[ages < edges[0]].unique().tolist())}"
+        )
+
+    labels = _age_group_labels(edges)
+    indices = np.searchsorted(
+        np.asarray(edges),
+        ages.to_numpy(),
+        side="right",
+    ) - 1
+
+    return pd.Series(
+        [labels[index] for index in indices],
+        index=ages.index,
+    )
+
+
+def _population_percentages(
+    group_df: pd.DataFrame,
+    edges: Sequence[int],
+) -> pd.DataFrame:
+    """
+    Percent of patients in every age group and sex.
+
+    Percentages are relative to the patients of this group whose sex and
+    age are both defined.
+    """
+    labels = _age_group_labels(edges)
+    defined = group_df.dropna(subset=["gender", "anchor_age"])
+
+    result = pd.DataFrame(
+        0.0,
+        index=labels,
+        columns=["M", "F"],
+    )
+
+    if defined.empty:
+        return result
+
+    counts = (
+        pd.crosstab(
+            _assign_age_groups(defined["anchor_age"], edges),
+            defined["gender"],
+        )
+        .reindex(index=labels, columns=["M", "F"], fill_value=0)
+    )
+
+    return 100.0 * counts / len(defined)
+
+
+def _population_pyramid_png(
+    demographics: pd.DataFrame,
+    class_names: Sequence[str],
+    edges: Sequence[int],
+    max_percent: float,
+) -> bytes:
+    """
+    Draw a 3 x 2 grid of age-sex pyramids and return it as PNG bytes.
+
+    Rows are training, validation, and test; the left column is the
+    negative class and the right column the positive class. All panels
+    share the same x and y axes.
+    """
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.patches import Patch
+
+    labels = _age_group_labels(edges)
+    positions = np.arange(len(labels))
+
+    figure = Figure(figsize=_PYRAMID_FIGURE_SIZE, dpi=200)
+    FigureCanvasAgg(figure)
+
+    axes = figure.subplots(
+        nrows=3,
+        ncols=2,
+        sharex=True,
+        sharey=True,
+    )
+
+    tick_step = 5 if max_percent > 10 else 2
+    ticks = np.arange(-max_percent, max_percent + 0.001, tick_step)
+
+    for row, split_name in enumerate(_SPLIT_TITLES):
+        for column, label in enumerate((0, 1)):
+            ax = axes[row, column]
+
+            group_df = demographics[
+                (demographics["split"] == split_name)
+                & (demographics["label"] == label)
+            ]
+            percentages = _population_percentages(group_df, edges)
+
+            defined_count = int(
+                group_df.dropna(subset=["gender", "anchor_age"]).shape[0]
+            )
+            undefined_count = int(len(group_df) - defined_count)
+
+            ax.barh(
+                positions,
+                -percentages["M"].to_numpy(),
+                height=0.8,
+                color=_MALE_COLOR,
+            )
+            ax.barh(
+                positions,
+                percentages["F"].to_numpy(),
+                height=0.8,
+                color=_FEMALE_COLOR,
+            )
+
+            ax.axvline(0, color="black", linewidth=0.6)
+            ax.set_xlim(-max_percent, max_percent)
+            ax.set_ylim(-0.6, len(labels) - 0.4)
+            ax.set_yticks(positions)
+            ax.set_yticklabels(labels, fontsize=6)
+            ax.set_xticks(ticks)
+            ax.set_xticklabels(
+                [f"{abs(tick):g}" for tick in ticks],
+                fontsize=6,
+            )
+            ax.tick_params(labelbottom=True, labelleft=True)
+            ax.grid(axis="x", color="0.9", linewidth=0.5)
+            ax.set_axisbelow(True)
+
+            ax.set_title(
+                f"{_SPLIT_TITLES[split_name]} — {class_names[column]}\n"
+                f"patients: {len(group_df)}",
+                fontsize=8,
+            )
+            ax.set_xlabel(
+                "% of patients\n"
+                f"Not defined: {undefined_count}",
+                fontsize=7,
+            )
+
+            if column == 0:
+                ax.set_ylabel("Age group (anchor_age)", fontsize=7)
+
+    figure.legend(
+        handles=[
+            Patch(color=_MALE_COLOR, label="Male"),
+            Patch(color=_FEMALE_COLOR, label="Female"),
+        ],
+        loc="upper center",
+        ncol=2,
+        fontsize=8,
+        frameon=False,
+    )
+    figure.tight_layout(rect=(0, 0, 1, 0.97), h_pad=1.2, w_pad=2.0)
+
+    buffer = BytesIO()
+    figure.savefig(buffer, format="png")
+    return buffer.getvalue()
+
+
+def _format_p_value(p_value: float) -> str:
+    if p_value is None or not np.isfinite(p_value):
+        return "n/a"
+    if p_value < 0.001:
+        return "<0.001"
+    return f"{p_value:.3f}"
+
+
+def _format_number(value: float, digits: int = 1) -> str:
+    if value is None or not np.isfinite(value):
+        return "n/a"
+    return f"{value:.{digits}f}"
+
+
+def _population_summary_df(
+    demographics: pd.DataFrame,
+    class_names: Sequence[str],
+) -> pd.DataFrame:
+    """
+    Descriptive statistics for every split and class.
+    """
+    rows = []
+
+    for split_name in _SPLIT_TITLES:
+        for label in (0, 1):
+            group_df = demographics[
+                (demographics["split"] == split_name)
+                & (demographics["label"] == label)
+            ]
+            defined = group_df.dropna(subset=["gender", "anchor_age"])
+            ages = pd.to_numeric(defined["anchor_age"]).astype(float)
+            male = int((defined["gender"] == "M").sum())
+            female = int((defined["gender"] == "F").sum())
+            total_defined = len(defined)
+
+            def share(count: int) -> str:
+                if total_defined == 0:
+                    return f"{count} (n/a)"
+                return f"{count} ({100.0 * count / total_defined:.1f}%)"
+
+            if total_defined:
+                q1, median, q3 = np.percentile(ages, [25, 50, 75])
+                age_mean = (
+                    f"{ages.mean():.1f} ± "
+                    f"{_format_number(ages.std(ddof=1))}"
+                )
+                age_median = f"{median:.0f} [{q1:.0f}–{q3:.0f}]"
+                age_range = f"{ages.min():.0f}–{ages.max():.0f}"
+            else:
+                age_mean = age_median = age_range = "n/a"
+
+            rows.append(
+                {
+                    "split": _SPLIT_TITLES[split_name],
+                    "class": class_names[label],
+                    "patients": len(group_df),
+                    "not_defined": len(group_df) - total_defined,
+                    "male": share(male),
+                    "female": share(female),
+                    "age_mean": age_mean,
+                    "age_median": age_median,
+                    "age_range": age_range,
+                }
+            )
+
+    return pd.DataFrame(rows)
+
+
+def _population_tests_df(
+    demographics: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Compare the negative and positive class in every split.
+
+    Sex: Pearson chi-square test (2 x 2, no continuity correction) and
+    standardized difference of the female proportion.
+    Age: two-sided Mann-Whitney U test and standardized mean difference.
+    Only patients with defined sex and age are used.
+    """
+    from scipy.stats import chi2_contingency, mannwhitneyu
+
+    rows = []
+
+    for split_name in _SPLIT_TITLES:
+        split_df = demographics[
+            demographics["split"] == split_name
+        ].dropna(subset=["gender", "anchor_age"])
+
+        negative = split_df[split_df["label"] == 0]
+        positive = split_df[split_df["label"] == 1]
+
+        sex_p = age_p = sex_smd = age_smd = float("nan")
+
+        if len(negative) and len(positive):
+            table = np.array(
+                [
+                    [
+                        (negative["gender"] == "M").sum(),
+                        (negative["gender"] == "F").sum(),
+                    ],
+                    [
+                        (positive["gender"] == "M").sum(),
+                        (positive["gender"] == "F").sum(),
+                    ],
+                ]
+            )
+
+            if (table.sum(axis=0) > 0).all():
+                sex_p = chi2_contingency(table, correction=False)[1]
+
+            p0 = table[0, 1] / table[0].sum()
+            p1 = table[1, 1] / table[1].sum()
+            pooled = np.sqrt((p0 * (1 - p0) + p1 * (1 - p1)) / 2)
+            if pooled > 0:
+                sex_smd = (p1 - p0) / pooled
+
+            ages_negative = pd.to_numeric(negative["anchor_age"]).astype(float)
+            ages_positive = pd.to_numeric(positive["anchor_age"]).astype(float)
+
+            age_p = mannwhitneyu(
+                ages_negative,
+                ages_positive,
+                alternative="two-sided",
+            ).pvalue
+
+            pooled_sd = np.sqrt(
+                (
+                    ages_negative.var(ddof=1)
+                    + ages_positive.var(ddof=1)
+                ) / 2
+            )
+            if np.isfinite(pooled_sd) and pooled_sd > 0:
+                age_smd = (
+                    ages_positive.mean() - ages_negative.mean()
+                ) / pooled_sd
+
+        rows.append(
+            {
+                "split": _SPLIT_TITLES[split_name],
+                "sex_p": _format_p_value(sex_p),
+                "sex_smd": _format_number(sex_smd, 3),
+                "age_p": _format_p_value(age_p),
+                "age_smd": _format_number(age_smd, 3),
+            }
+        )
+
+    return pd.DataFrame(rows)
+
+
+def _write_pdf_copies(
+    pdf_bytes: bytes,
+    paths: Sequence[Path],
+) -> None:
+    """
+    Write identical PDF copies; remove already written copies on error.
+    """
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+    written_paths: list[Path] = []
+
+    try:
+        for path in paths:
+            with path.open("xb") as pdf_file:
+                pdf_file.write(pdf_bytes)
+                pdf_file.flush()
+                os.fsync(pdf_file.fileno())
+
+            written_paths.append(path)
+
+    except BaseException:
+        for written_path in reversed(written_paths):
+            try:
+                written_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        raise
+
+
+def generate_population_pdf_report(
+    dataset,
+    db_path: str | Path,
+    output_paths: Sequence[str | Path],
+    title: str | None = None,
+    class_names: Sequence[str] = (
+        "Negative (label 0)",
+        "Positive (label 1)",
+    ),
+    age_group_edges: Sequence[int] = DEFAULT_AGE_GROUP_EDGES,
+    max_percent: float = 20.0,
+) -> pd.DataFrame:
+    """
+    Generate a population report (age-sex pyramids) for one seed split.
+
+    dataset is a DatasetVersion from utils.data_repository_utils, for
+    example dataset_catalog.get(..., seed=1). Patients are read from its
+    training, validation, and test CSV files; sex and age (anchor_age)
+    are read from the patients table of db_path.
+
+    Page 1: age-sex pyramids. Rows are training, validation, and test;
+    the left pyramid is the negative class and the right pyramid the
+    positive class. In every pyramid males are on the left and females
+    on the right. The x axis is the percent of patients of that group
+    with defined sex and age; all pyramids share the same axes. Patients
+    without sex or age (for example placeholder patients missing from
+    MIMIC-IV) are shown as "Not defined" under each pyramid.
+
+    Page 2: descriptive statistics and tests comparing the negative and
+    positive class in every split.
+
+    Parameters
+    ----------
+    output_paths
+        Complete absolute paths of identical PDF copies. Existing files
+        are never overwritten.
+    title
+        Report title. By default built from the dataset name, version,
+        and seed.
+    class_names
+        Names of the negative and positive class shown in the report.
+    age_group_edges
+        Lower edges of the age groups; the last group is open.
+        Default: 18-19, 20-24, ..., 85-89, 90+.
+    max_percent
+        Upper limit of the x axis on both sides, in percent. A
+        ValueError is raised if any bar is longer, so that all reports
+        keep the same scale.
+
+    Returns
+    -------
+    pd.DataFrame
+        The patient-level demographics used for the report.
+    """
+    from utils.database_statistics import get_dataset_split_demographics
+
+    paths = _validate_binary_dataset_report_paths(output_paths)
+
+    if len(class_names) != 2:
+        raise ValueError("class_names must contain exactly two names.")
+
+    edges = [int(edge) for edge in age_group_edges]
+
+    if len(edges) < 2 or any(
+        low >= high for low, high in zip(edges[:-1], edges[1:])
+    ):
+        raise ValueError(
+            "age_group_edges must contain at least two increasing values."
+        )
+
+    if max_percent <= 0:
+        raise ValueError("max_percent must be greater than 0.")
+
+    demographics = get_dataset_split_demographics(dataset, db_path)
+
+    largest_percent = 0.0
+
+    for split_name in _SPLIT_TITLES:
+        for label in (0, 1):
+            percentages = _population_percentages(
+                demographics[
+                    (demographics["split"] == split_name)
+                    & (demographics["label"] == label)
+                ],
+                edges,
+            )
+            largest_percent = max(
+                largest_percent,
+                float(percentages.to_numpy().max()),
+            )
+
+    if largest_percent > max_percent:
+        raise ValueError(
+            f"The largest age-sex group is {largest_percent:.1f}% of its "
+            f"population, which exceeds max_percent={max_percent}. "
+            "Increase max_percent."
+        )
+
+    if title is None:
+        seed_text = (
+            "" if dataset.seed is None else f", seed {dataset.seed}"
+        )
+        title = (
+            f"Population Report: {dataset.dataset_name} "
+            f"({dataset.version}{seed_text})"
+        )
+
+    pyramid_png = _population_pyramid_png(
+        demographics=demographics,
+        class_names=class_names,
+        edges=edges,
+        max_percent=max_percent,
+    )
+
+    styles = getSampleStyleSheet()
+
+    body_style = ParagraphStyle(
+        name="PopulationReportBody",
+        parent=styles["Normal"],
+        alignment=TA_LEFT,
+        fontSize=8,
+        leading=11,
+    )
+
+    title_style = ParagraphStyle(
+        name="PopulationReportTitle",
+        parent=styles["Title"],
+        fontSize=13,
+        leading=16,
+        spaceAfter=0.1 * cm,
+    )
+
+    section_style = ParagraphStyle(
+        name="PopulationReportSection",
+        parent=styles["Heading2"],
+        spaceBefore=0.3 * cm,
+        spaceAfter=0.15 * cm,
+    )
+
+    page_width, page_height = A4
+    margin = 1.0 * cm
+    image_width = page_width - 2 * margin
+    image_height = (
+        image_width
+        * _PYRAMID_FIGURE_SIZE[1]
+        / _PYRAMID_FIGURE_SIZE[0]
+    )
+
+    story = [
+        Paragraph(escape(title), title_style),
+        Image(
+            BytesIO(pyramid_png),
+            width=image_width,
+            height=image_height,
+        ),
+        PageBreak(),
+        Paragraph("Population Summary", section_style),
+        _wrapped_table(
+            _population_summary_df(demographics, class_names),
+            headers=_SUMMARY_HEADERS,
+            column_widths=[
+                1.7 * cm, 3.4 * cm, 1.5 * cm, 1.5 * cm, 2.1 * cm,
+                2.1 * cm, 2.2 * cm, 2.2 * cm, 1.6 * cm,
+            ],
+        ),
+        Spacer(1, 0.15 * cm),
+        Paragraph(
+            "Male and female percentages are relative to patients with "
+            "defined sex and age. Age is shown as mean ± standard "
+            "deviation, median [interquartile range], and range.",
+            body_style,
+        ),
+        Paragraph(
+            "Negative vs Positive Class Comparison",
+            section_style,
+        ),
+        _wrapped_table(
+            _population_tests_df(demographics),
+            headers=_TESTS_HEADERS,
+            column_widths=[2.4 * cm, 3.6 * cm, 3.0 * cm, 3.6 * cm, 3.0 * cm],
+        ),
+        Spacer(1, 0.15 * cm),
+        Paragraph(
+            "Sex: Pearson chi-square test (2 × 2, without continuity "
+            "correction); SMD is the standardized difference of the "
+            "female proportion (positive minus negative). Age: two-sided "
+            "Mann–Whitney U test; SMD is the standardized mean "
+            "difference (positive minus negative). Only patients with "
+            "defined sex and age are included. With large groups, small "
+            "differences become statistically significant; |SMD| < 0.1 "
+            "is usually considered a negligible difference.",
+            body_style,
+        ),
+        Paragraph("Method", section_style),
+        Paragraph(
+            "Patients are unique subject IDs read from the image filenames "
+            "of the training, validation, and test CSV files of this seed. "
+            "Sex and age come from the MIMIC-IV patients table. Age is "
+            "anchor_age: the age of the patient in the anchor year of "
+            "MIMIC-IV, not the age at the time of the X-ray study; "
+            "patients older than 89 are recorded as 91 (group 90+). "
+            "The first age group (18–19) covers only two years. "
+            "Patients without sex or age in the database (for example, "
+            "placeholder records for MIMIC-CXR patients missing from "
+            "MIMIC-IV) are counted as not defined and excluded from the "
+            "pyramids and tests.",
+            body_style,
+        ),
+    ]
+
+    def draw_page_number(canvas, document) -> None:
+        canvas.saveState()
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(colors.grey)
+        canvas.drawRightString(
+            page_width - margin,
+            0.5 * cm,
+            f"Page {document.page}",
+        )
+        canvas.restoreState()
+
+    pdf_buffer = BytesIO()
+
+    document = SimpleDocTemplate(
+        pdf_buffer,
+        pagesize=A4,
+        rightMargin=margin,
+        leftMargin=margin,
+        topMargin=margin,
+        bottomMargin=margin,
+        title=title,
+        subject="Population report",
+        creator="Python ReportLab",
+    )
+
+    document.build(
+        story,
+        onFirstPage=draw_page_number,
+        onLaterPages=draw_page_number,
+    )
+
+    _write_pdf_copies(pdf_buffer.getvalue(), paths)
+    pdf_buffer.close()
+
+    return demographics

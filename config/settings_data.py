@@ -30,6 +30,7 @@ class DataSetsSettings:
     ap_detection_config: Path
     ap_detection_data: Path
     ap_detection_version: str
+    ap_detection_seed: tuple[int, ...]
 
     ### Need to update the rest of the datasets
     d90_atelectasis_diagnosing_dataset: Path
@@ -76,6 +77,11 @@ class DataSetsSettings:
 
             ap_detection_version = str(
                             conf.get('AP_DETECTION_VERSION')
+            ),
+
+            ap_detection_seed = _parse_seeds(
+                conf.get('AP_DETECTION_SEED'),
+                'AP_DETECTION_SEED',
             ),
 
             d90_atelectasis_diagnosing_dataset = Path(
@@ -207,6 +213,37 @@ def _get_config(profile: str = "default"):
         _config_instance = YamlConfigManager(yaml_path)
 
     return _config_instance
+
+
+def _parse_seeds(value: Any, field_name: str) -> tuple[int, ...]:
+    """
+    Convert a seed value from the YAML config into a tuple of integers.
+
+    Accepts a single integer (AP_DETECTION_SEED: 1) or a list of integers
+    (AP_DETECTION_SEED: [1, 2, 3]). A missing value gives an empty tuple.
+    Duplicate seeds are removed; the original order is kept.
+    """
+    if value is None:
+        return ()
+
+    values = value if isinstance(value, (list, tuple)) else [value]
+
+    seeds: list[int] = []
+    for item in values:
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise ValueError(
+                f"{field_name} must contain integers only. "
+                f"Received: {item!r}"
+            )
+        if item < 0:
+            raise ValueError(
+                f"{field_name} must contain non-negative integers. "
+                f"Received: {item}"
+            )
+        if item not in seeds:
+            seeds.append(item)
+
+    return tuple(seeds)
 
 
 ###############################################################################

@@ -14,7 +14,11 @@ from utils.templates_split import SplitNames
 
 PathLike = str | Path
 PathsLike = PathLike | Iterable[PathLike]
-DatasetKey = tuple[str, str, str]
+DatasetKey = tuple[str, str, str, int | None]
+
+# Seed split directories are named seed_<N>, see
+# utils.filtering_utils.seed_directory_name.
+_SEED_DIRECTORY_PATTERN = re.compile(r"seed_(\d+)")
 
 
 class DatasetRepositoryError(Exception):
@@ -40,7 +44,7 @@ class DatasetPathError(DatasetRepositoryError):
 class DuplicateDatasetError(DatasetRepositoryError):
     """
     Raised when the catalog already contains the same dataset,
-    task, and version.
+    task, version, and seed.
     """
 
 
@@ -82,21 +86,27 @@ class DatasetSplit:
 @dataclass(frozen=True)
 class DatasetVersion:
     """
-    Loaded description of one dataset task version.
+    Loaded description of one dataset task version and seed split.
 
     This object contains resolved absolute paths. Code using this object
     does not need to know whether config and data directories are stored
     together or separately.
+
+    seed is the split seed taken from the seed_<N> directory. It is None
+    for datasets created before seed splits were introduced
+    (task/version/config/certificate.yaml); seed_root is None then too.
     """
 
     dataset_name: str
     task: str
     version: str
+    seed: int | None
     schema_version: str
 
     dataset_root: Path
     task_root: Path
     version_root: Path
+    seed_root: Path | None
 
     certificate_path: Path
     config_root: Path
@@ -115,6 +125,7 @@ class DatasetVersion:
             self.dataset_name,
             self.task,
             self.version,
+            self.seed,
         )
 
     @property
@@ -230,6 +241,7 @@ class DatasetScanner:
     - a dataset root;
     - a task root;
     - a version root;
+    - a seed root (seed_<N>);
     - a config directory;
     - certificate.yaml itself.
     """
@@ -305,7 +317,8 @@ class DatasetScanner:
 
                 # Enforce the agreed structure:
                 #
-                # task/version/config/certificate.yaml
+                # task/version/seed_<N>/config/certificate.yaml
+                # task/version/config/certificate.yaml  (no seed level)
                 if (
                     certificate_path.parent.name
                     != self.config_directory_name
@@ -392,11 +405,25 @@ class DatasetLoader:
         if config_root.name != "config":
             raise DatasetCertificateError(
                 "Expected certificate location: "
+                "[task]/[version]/seed_<N>/config/certificate.yaml or "
                 "[task]/[version]/config/certificate.yaml. "
                 f"Received: {certificate_path}"
             )
 
-        version_root = config_root.parent
+        seed_match = _SEED_DIRECTORY_PATTERN.fullmatch(
+            config_root.parent.name
+        )
+
+        if seed_match is not None:
+            seed_root: Path | None = config_root.parent
+            seed: int | None = int(seed_match.group(1))
+            version_root = seed_root.parent
+        else:
+            # Dataset created without a seed level.
+            seed_root = None
+            seed = None
+            version_root = config_root.parent
+
         task_root = version_root.parent
         dataset_root = task_root.parent
 
@@ -433,6 +460,24 @@ class DatasetLoader:
                 "the version directory name. "
                 f"Certificate: {certificate_version!r}; "
                 f"directory: {inferred_version!r}."
+            )
+
+        certificate_seed = dataset_section.get("seed")
+
+        if certificate_seed is not None and (
+            isinstance(certificate_seed, bool)
+            or not isinstance(certificate_seed, int)
+        ):
+            raise DatasetCertificateError(
+                "Certificate field 'dataset.seed' must be an integer."
+            )
+
+        if certificate_seed != seed:
+            raise DatasetCertificateError(
+                "Dataset seed in certificate.yaml does not match "
+                "the seed directory. "
+                f"Certificate: {certificate_seed!r}; "
+                f"directory: {seed!r}."
             )
 
         certificate_task = dataset_section.get("task")
@@ -604,10 +649,12 @@ class DatasetLoader:
             dataset_name=dataset_name,
             task=task,
             version=certificate_version,
+            seed=seed,
             schema_version=schema_version,
             dataset_root=dataset_root,
             task_root=task_root,
             version_root=version_root,
+            seed_root=seed_root,
             certificate_path=certificate_path,
             config_root=config_root,
             csv_root=csv_root,
@@ -860,7 +907,7 @@ class DatasetCatalog:
 
     Dataset versions are uniquely identified by:
 
-        dataset_name + task + version
+        dataset_name + task + version + seed
     """
 
     def __init__(self) -> None:
@@ -976,21 +1023,42 @@ class DatasetCatalog:
         dataset_name: str,
         task: str,
         version: str,
+        seed: int | None = None,
     ) -> DatasetVersion:
         """
-        Get one exact dataset version.
+        Get one exact dataset version and seed split.
+
+        seed=None selects a dataset created without a seed level.
         """
         key = (
             dataset_name,
             task,
             version,
+            seed,
         )
 
         try:
             return self._datasets[key]
         except KeyError as exc:
+            available_seeds = [
+                dataset.seed
+                for dataset in self.find(
+                    dataset_name=dataset_name,
+                    task=task,
+                    version=version,
+                )
+            ]
+
+            hint = ""
+
+            if available_seeds:
+                hint = " Available seeds: " + ", ".join(
+                    "None" if value is None else str(value)
+                    for value in available_seeds
+                ) + "."
+
             raise DatasetNotFoundError(
-                f"Dataset was not found: {key}."
+                f"Dataset was not found: {key}.{hint}"
             ) from exc
 
     def find(
@@ -999,6 +1067,7 @@ class DatasetCatalog:
         dataset_name: str | None = None,
         task: str | None = None,
         version: str | None = None,
+        seed: int | None = None,
     ) -> tuple[DatasetVersion, ...]:
         """
         Find datasets matching the supplied fields.
@@ -1020,18 +1089,16 @@ class DatasetCatalog:
                 version is None
                 or dataset.version == version
             )
+            and (
+                seed is None
+                or dataset.seed == seed
+            )
         ]
 
         return tuple(
             sorted(
                 matches,
-                key=lambda dataset: (
-                    dataset.dataset_name,
-                    dataset.task,
-                    _version_sort_key(
-                        dataset.version
-                    ),
-                ),
+                key=_dataset_sort_key,
             )
         )
 
@@ -1041,7 +1108,7 @@ class DatasetCatalog:
         task: str,
     ) -> tuple[DatasetVersion, ...]:
         """
-        Return all versions of one dataset task.
+        Return all versions and seed splits of one dataset task.
         """
         versions = self.find(
             dataset_name=dataset_name,
@@ -1056,30 +1123,92 @@ class DatasetCatalog:
 
         return versions
 
+    def get_seeds(
+        self,
+        dataset_name: str,
+        task: str,
+        version: str,
+    ) -> tuple[int, ...]:
+        """
+        Return the seeds available for one dataset version, sorted.
+
+        Datasets created without a seed level are not included.
+        """
+        datasets = self.find(
+            dataset_name=dataset_name,
+            task=task,
+            version=version,
+        )
+
+        if not datasets:
+            raise DatasetNotFoundError(
+                "No datasets were found for "
+                f"{dataset_name!r}, task {task!r}, "
+                f"version {version!r}."
+            )
+
+        return tuple(
+            sorted(
+                dataset.seed
+                for dataset in datasets
+                if dataset.seed is not None
+            )
+        )
+
     def get_latest(
         self,
         dataset_name: str,
         task: str,
+        seed: int | None = None,
     ) -> DatasetVersion:
         """
         Return the latest version using natural version ordering.
+
+        If the latest version has several seed splits, seed must be
+        given. With seed, only versions containing that seed are used.
 
         Examples
         --------
         v2 is ordered before v10.
         1.9 is ordered before 1.10.
         """
-        versions = self.get_versions(
+        versions = self.find(
             dataset_name=dataset_name,
             task=task,
+            seed=seed,
         )
 
-        return max(
-            versions,
-            key=lambda dataset: _version_sort_key(
-                dataset.version
-            ),
+        if not versions:
+            raise DatasetNotFoundError(
+                "No versions were found for dataset "
+                f"{dataset_name!r}, task {task!r}"
+                + ("" if seed is None else f", seed {seed}")
+                + "."
+            )
+
+        latest_key = max(
+            _version_sort_key(dataset.version)
+            for dataset in versions
         )
+
+        latest = [
+            dataset
+            for dataset in versions
+            if _version_sort_key(dataset.version) == latest_key
+        ]
+
+        if len(latest) > 1:
+            seeds = ", ".join(
+                "None" if dataset.seed is None else str(dataset.seed)
+                for dataset in latest
+            )
+
+            raise ValueError(
+                f"Version {latest[0].version!r} has several seed "
+                f"splits ({seeds}). Pass seed=... to choose one."
+            )
+
+        return latest[0]
 
     def __len__(self) -> int:
         return len(
@@ -1119,6 +1248,22 @@ def _version_sort_key(
         )
         for part in parts
         if part
+    )
+
+
+def _dataset_sort_key(
+    dataset: DatasetVersion,
+) -> tuple[object, ...]:
+    """
+    Sort datasets by name, task, natural version order, and seed.
+
+    Datasets without a seed level are placed before seed splits.
+    """
+    return (
+        dataset.dataset_name,
+        dataset.task,
+        _version_sort_key(dataset.version),
+        -1 if dataset.seed is None else dataset.seed,
     )
 
 
