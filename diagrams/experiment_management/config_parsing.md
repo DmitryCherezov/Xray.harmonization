@@ -1,18 +1,27 @@
 # Чтение конфига эксперимента
 
-Версия: 2026-11-14, четвёртая правка (первая версия: 2026-11-09, переписано 2026-11-13). Статус: дизайн, кода ещё нет.
+Версия: 2026-11-25 (первая версия: 2026-11-09, переписано 2026-11-13). Статус: дизайн, кода ещё нет.
 
-Как конфиг эксперимента читается, проверяется и превращается в объекты, с которыми работает `ExperimentManager`. Здесь только схема: пять диаграмм и пояснения к ним. Решения, их причины и таблицы допустимых значений записаны в `work_notes/config_summary.md`. Версия от 2026-11-14 учитывает обзоры от 13 и 14 ноября; разбор первых трёх кругов лежит в `work_notes/config_critics_response.md`.
+Как конфиг эксперимента читается, проверяется и превращается в объекты, с которыми работает `ExperimentManager`. Здесь только схема: пять диаграмм и пояснения к ним. Решения, их причины и таблицы допустимых значений записаны в `work_notes/config_summary.md`. Версия от 2026-11-14 учитывает обзоры от 13 и 14 ноября; разбор первых трёх кругов лежит в `work_notes/config_critics_response.md`. Версия от 2026-11-22 учитывает обзоры от 21 и 22 ноября. Версия от 2026-11-25: сиды разбиения у каждой выборки свои, производные выборки гармонизации, реализация шагов вынесена в `experiment_implementation.md`.
 
 ## Основные правила
 
 1. В конфиге пять блоков: `data`, `harmonization`, `training`, `performance`, `report`. Любой блок может отсутствовать. Если блока нет, его шаг не выполняется.
-2. У каждого блока есть версия. Версия блока описывает и набор параметров блока, и код, который эти параметры исполняет. По версии `BlockRegistry` выдаёт класс параметров, который читает и проверяет свою секцию. Как по той же версии выбирается реализация шага, будет показано на диаграмме выполнения эксперимента. Новая версия добавляется рядом со старой, старые конфиги продолжают читаться.
-3. Внутри блока варианты выбираются по имени. Реестров по имени четыре, они независимы и используют один класс `NameRegistry`: методы гармонизации, аугментации, виды отчёта, разделы отчёта. Имя, как и версия, выбирает и класс параметров, и реализацию.
+2. У каждого блока есть имя (`block_name`). Имя блока (`block_name`) выбирает вариант блока: и набор параметров, и код, который эти параметры исполняет. По имени реестр блока выдаёт класс параметров, который читает и проверяет свою секцию. По тому же имени реестр шагов выдаёт реализацию шага: два реестра с общим ключом, см. `experiment_implementation.md`. Новый вариант добавляется под новым именем рядом со старым, старые конфиги продолжают читаться. Версий нет: 19.11 они заменены именами.
+3. Внутри блока варианты тоже выбираются по имени: методы гармонизации, аугментации, виды отчёта, разделы отчёта. Все реестры одного класса `NameRegistry`: пять реестров блоков и четыре внутри блоков. Имя всегда выбирает и класс параметров, и реализацию.
+
+Правила для имён блоков:
+- имя после первого запуска не меняется и не переиспользуется: сохранённые конфиги запусков ссылаются на него;
+- любое изменение формата блока оформляется новым именем рядом со старым, старые конфиги продолжают читаться;
+- имя говорит, чем вариант отличается от других (например, `png_classification_cohort` и `dicom_classification_cohort`, а не `data_1` и `data_2`).
+
+Первые варианты блоков: `data: png_classification_cohort`, `harmonization: no_harmonization`, `training: png_pean_binary_classification`, `performance: logits`, `report: png_binary_classification`. Их классы: `PngClassificationCohortDataConfig`, `NoHarmonizationConfig`, `PngPeanBinaryClassificationTrainingConfig`, `LogitsPerformanceConfig`, `PngBinaryClassificationReportConfig`.
+
+Правило имён классов: класс варианта блока называется `<вариант><тип блока>Config` (`PngClassificationCohort` + `Data` + `Config`, `NoHarmonizationConfig`). Класс выбора внутри блока называется `<имя><вид>` без `Config`: `NoneHarmonizationMethod`, `Rotate90Augmentation`, `OverallSection`; их общий предок называется по виду: `Augmentation`, `Section`. Исключений нет. Вспомогательные классы параметров внутри блока (`ModelConfig`, `GroupConfig`, `ThresholdConfig` и т. п.) вариантами не являются и по имени не выбираются.
 4. Умолчаний нет. Каждый параметр пишется явно, пропуск даёт ошибку. Лишние ключи отвергаются. Параметр, который к выбранному варианту не относится, писать нельзя.
-5. «Выключено» пишется явно: словом `none` для обычных параметров и пустым списком `[]` для списков. Слово `none` в YAML является обычной строкой. Пустое значение YAML (`null`, `~` или ничего после двоеточия) парсер отвергает как пропущенный параметр.
+5. «Выключено» пишется явно: словом `none` для обычных параметров, пустым списком `[]` для списков и пустым словарём `{}` для условий (`where: {}`). Слово `none` в YAML является обычной строкой. Пустое значение YAML (`null`, `~` или ничего после двоеточия) парсер отвергает как пропущенный параметр.
 6. Конфиг хранит только имена, не зависящие от машины, и читается без локальных папок. Локальные папки (`MachineFolders`, четыре папки) задаёт пользователь, их получает `ExperimentManager` и передаёт в методы конфига `RunConfig.resolve_paths` и `ExperimentConfig.resolve_report_paths`. Код склейки путей находится в классах конфига. В сохраняемый конфиг запуска пишутся только имена; фактические пути сохраняются отдельной записью (`ResolvedPaths`), её печатает паспорт отчёта.
-7. В конфиге два списка сидов. Конфиг эксперимента разворачивается в запуски, по одному на пару сидов. У каждого запуска свой сохранённый конфиг (`RunConfig`).
+7. В конфиге сиды разбиения (свой список у каждой выборки блока данных, все списки одной длины) и список сидов обучения. Запуск номер *i* берёт *i*-й сид каждой выборки; запуски — все сочетания номера в списках и сида обучения. У каждого запуска свой сохранённый конфиг (`RunConfig`).
 8. Проверки трёх видов: структурные, межблочные и проверки на машине. Проверка, которой нужен диск, выполняется только на машине.
 
 ## Диаграмма 1. Классы чтения конфига
@@ -22,19 +31,11 @@ classDiagram
     direction TB
 
     class ConfigParser {
-        -block_registries: dict~str, BlockRegistry~
+        -block_registries: dict~str, NameRegistry~
         +parse(path: Path) ExperimentConfig
         -_read_yaml(path: Path) dict
         -_check_top_level(raw: dict) None
         -_parse_block(name: str, section: dict) BlockConfig
-    }
-
-    class BlockRegistry {
-        +block_name: str
-        -_versions: dict~str, type~
-        +register(version: str) decorator
-        +get(version: str) type
-        +available_versions() list~str~
     }
 
     class NameRegistry {
@@ -47,7 +48,7 @@ classDiagram
 
     class BlockConfig {
         <<abstract>>
-        +version: str
+        +block_name: str
         +from_dict(section: dict) BlockConfig$
         +to_dict() dict
     }
@@ -68,14 +69,14 @@ classDiagram
         <<abstract>>
     }
 
-    class DataConfigV1
-    class HarmonizationConfigV1
-    class TrainingConfigV1
-    class PerformanceConfigV1
-    class ReportConfigV1
+    class PngClassificationCohortDataConfig
+    class NoHarmonizationConfig
+    class PngPeanBinaryClassificationTrainingConfig
+    class LogitsPerformanceConfig
+    class PngBinaryClassificationReportConfig
 
     class SeedsConfig {
-        +dataset: list~int~
+        +dataset: dict~str, list~int~~
         +training: list~int~
     }
 
@@ -98,7 +99,7 @@ classDiagram
     class RunConfig {
         +experiment_name: str
         +description: str
-        +dataset_seed: int
+        +dataset_seeds: dict~str, int~
         +training_seed: int
         +data: DataConfig | None
         +harmonization: HarmonizationConfig | None
@@ -125,6 +126,10 @@ classDiagram
         +weights_file: Path | None
         +trained_model_file: Path | None
         +model_file: Path | None
+        +patients_file: Path | None
+        +outputs_file: Path | None
+        +logs_folder: Path | None
+        +report_folder: Path | None
         +to_dict() dict
     }
 
@@ -137,22 +142,22 @@ classDiagram
 
     class ExperimentManager
 
-    ConfigParser o-- "5" BlockRegistry : по одному на блок
+    ConfigParser o-- "5" NameRegistry : реестры блоков, по одному на блок
     ConfigParser ..> ExperimentConfig : создаёт и проверяет
-    BlockRegistry ..> BlockConfig : хранит классы версий
+    NameRegistry ..> BlockConfig : хранит классы вариантов блоков
     BlockConfig <|-- DataConfig
     BlockConfig <|-- HarmonizationConfig
     BlockConfig <|-- TrainingConfig
     BlockConfig <|-- PerformanceConfig
     BlockConfig <|-- ReportConfig
-    DataConfig <|-- DataConfigV1
-    HarmonizationConfig <|-- HarmonizationConfigV1
-    TrainingConfig <|-- TrainingConfigV1
-    PerformanceConfig <|-- PerformanceConfigV1
-    ReportConfig <|-- ReportConfigV1
-    HarmonizationConfigV1 ..> "1" NameRegistry : методы гармонизации
-    TrainingConfigV1 ..> "1" NameRegistry : аугментации
-    ReportConfigV1 ..> "2" NameRegistry : виды отчёта, разделы отчёта
+    DataConfig <|-- PngClassificationCohortDataConfig
+    HarmonizationConfig <|-- NoHarmonizationConfig
+    TrainingConfig <|-- PngPeanBinaryClassificationTrainingConfig
+    PerformanceConfig <|-- LogitsPerformanceConfig
+    ReportConfig <|-- PngBinaryClassificationReportConfig
+    NoHarmonizationConfig ..> "1" NameRegistry : методы гармонизации
+    PngPeanBinaryClassificationTrainingConfig ..> "1" NameRegistry : аугментации
+    PngBinaryClassificationReportConfig ..> "2" NameRegistry : виды отчёта, разделы отчёта
     ExperimentConfig *-- "1" SeedsConfig
     ExperimentConfig *-- "0..1" DataConfig
     ExperimentConfig *-- "0..1" HarmonizationConfig
@@ -166,21 +171,22 @@ classDiagram
     RunConfig *-- "0..1" PerformanceConfig
     RunConfig *-- "0..1" ReportConfig
     RunConfig ..> MachineFolders : получает папки
-    RunConfig ..> ResolvedPaths : склеивает пути
+    RunConfig ..> ResolvedPaths : склеивает и проверяет пути
     ExperimentConfig ..> MachineFolders : получает папки
-    ExperimentConfig ..> ReportPaths : склеивает пути отчёта
+    ExperimentConfig ..> ReportPaths : склеивает и проверяет пути отчёта
     ExperimentManager --> ExperimentConfig : получает
     ExperimentManager --> MachineFolders : получает и передаёт
     ExperimentManager ..> RunConfig : выполняет и сохраняет
 
-    note for BlockRegistry "по версии выбирается и класс параметров,<br/>и реализация шага; реализация показана<br/>на диаграмме выполнения эксперимента"
+    note for ExperimentManager "конструктор ExperimentManager(config, machine)<br/>на диаграмме не показан"
+    note for NameRegistry "по имени выбирается и класс параметров,<br/>и реализация шага; реестр шагов показан<br/>в experiment_implementation.md"
 ```
 
 Пояснения:
-- Между `BlockConfig` и классами версий стоят пять абстрактных типов блоков. Поля `ExperimentConfig` и `RunConfig` привязаны к типу блока, а не к версии, поэтому с появлением `DataConfigV2` они не меняются.
+- Между `BlockConfig` и классами вариантов стоят пять абстрактных типов блоков. Поля `ExperimentConfig` и `RunConfig` привязаны к типу блока, а не к варианту, поэтому с появлением, например, `DicomClassificationCohortDataConfig` они не меняются.
 - Каждый блок может отсутствовать: тип поля `<тип блока> | None`, кратность связи «0..1».
-- Экземпляров `BlockRegistry` пять, по одному на блок. Экземпляров `NameRegistry` четыре, они независимы: `HarmonizationConfigV1` обращается к одному (методы гармонизации), `TrainingConfigV1` к одному (аугментации), `ReportConfigV1` к двум (виды отчёта и разделы отчёта).
-- `ExperimentManager` на диаграмме 1 показан только как получатель конфига и локальных папок. Порядок его вызовов показан на диаграмме 5. Не определено его внутреннее устройство: как внутри запуска выполняются пять шагов.
+- Экземпляров `NameRegistry` девять, они независимы. Пять из них являются реестрами блоков, по одному на блок (связь с `ConfigParser`). Четыре работают внутри блоков: `NoHarmonizationConfig` обращается к одному (методы гармонизации), `PngPeanBinaryClassificationTrainingConfig` к одному (аугментации), `PngBinaryClassificationReportConfig` к двум (виды отчёта и разделы отчёта).
+- `ExperimentManager` на диаграмме 1 показан только как получатель конфига и локальных папок. Порядок его вызовов показан на диаграмме 5. Его внутреннее устройство (как внутри запуска выполняются пять шагов) описано в `experiment_implementation.md`.
 - Пути одного запуска собирает `RunConfig.resolve_paths` (объект `ResolvedPaths`), пути отчёта вне запуска собирает `ExperimentConfig.resolve_report_paths` (объект `ReportPaths`).
 
 Локальные папки и папка результатов:
@@ -201,42 +207,71 @@ classDiagram
 ```
 results/
   <эксперимент>/
-    <запуск, например dataset_03_training_42>/
+    <запуск; формат имени не определён, см. ниже>/
       config.yaml          конфиг запуска (RunConfig)
       paths.yaml           фактические пути (ResolvedPaths)
-      model/               обученная модель
+      provenance.yaml      запись о происхождении запуска
+      status.yaml          состояние запуска по шагам
+      code.diff            незакоммиченные правки кода (только если они были)
+      model/               обученная модель и список пациентов обучения
       outputs/             logits по каждому снимку
       logs/                журналы обучения (TensorBoard)
       report/              отчёт по запуску (single_run)
     report/                отчёт по эксперименту (experiment)
-  <сравнение>/
-    report/                сравнительный отчёт (comparison)
+  <отчёт по ссылке>/
+    report/                отчёт experiment или comparison по ссылке
+    <запуск>/report/       отчёты single_run по ссылке, по одному на запуск
 ```
 
-Модель, её выходы и конфиг, с которым она получена, лежат в одной папке запуска и не могут разойтись. Сравнительный отчёт находит чужой эксперимент по имени. Гармонизированные снимки считаются на лету и не сохраняются.
+Имя папки запуска: формат не определён после того, как сиды разбиения стали списками по выборкам (`work_notes/config_summary.md`, «Открыто», п. 3). Предложено: `dataset_A-003_B-007_training_042` (короткие имена по алфавиту), при одной выборке `dataset_main-003_training_042`. Сиды пишутся не менее чем тремя цифрами с ведущими нулями, без обрезки, то есть `str(seed).zfill(3)` (3 → `003`, 42 → `042`, 1234 → `1234`), чтобы папки сортировались по порядку. Формат имени после первого запуска не меняется: по имени папки менеджер узнаёт готовые запуски, а сравнительный отчёт находит запуски других экспериментов.
+
+**Запись о происхождении запуска** (`provenance.yaml`). Её записывает `ExperimentManager` один раз, в начале запуска, и потом не меняет; паспорт отчёта её печатает. Состав:
+- когда и где: дата и время начала, имя машины;
+- код: номер коммита git, ветка, пометка о незакоммиченных правках; сами правки (`git diff`) сохраняются рядом файлом `code.diff`, так что код восстанавливается точно: коммит плюс эти правки;
+- новые файлы, ещё не добавленные в git: пометка и список имён без содержимого (`git diff` их не видит);
+- окружение: версии Python, PyTorch и Lightning, модель видеокарты: при тех же сидах результат может немного отличаться на других версиях и другой видеокарте;
+- хеши входов: сертификат каждой выборки, файл весов, модель по ссылке, база данных. Хеш базы (большой файл) считается один раз на эксперимент и копируется в запись каждого запуска.
+
+**Состояние запуска** (`status.yaml`). `ExperimentManager` обновляет его после каждого шага: данные, гармонизация, обучение, производительность, отчёт. По каждому шагу записываются состояние (`running`, `done`, `failed`), время начала и конца, при сбое текст ошибки, а у шагов с выходными файлами (модель и список пациентов, таблица выходов, файлы отчёта) ещё и хеши этих файлов. Запуск готов, когда все его шаги в состоянии `done`.
+
+**Повторный запуск.** `config.yaml`, `paths.yaml`, `provenance.yaml` (и `code.diff`) записываются в начале запуска, до первого шага, чтобы при повторном запуске было с чем сравнивать. Если папка запуска уже есть:
+1. конфиг запуска отличается: ошибка с просьбой сменить имя эксперимента. Сравнивается конфиг отдельного запуска, а не список сидов;
+2. конфиг совпадает и все шаги `done`: запуск пропускается;
+3. конфиг совпадает, запуск не завершён (упал или был прерван), код совпадает с записанным в `provenance.yaml` (коммит и `code.diff`): запуск продолжается с первого неготового шага, и все следующие шаги тоже выполняются заново, потому что зависят от предыдущих;
+4. конфиг совпадает, запуск не завершён, а код изменился: ошибка «код изменился, удалите папку запуска или смените имя эксперимента». Иначе модель была бы обучена одной версией кода, а выходы посчитаны другой.
+
+Готовым считается шаг, у которого в `status.yaml` стоит `done` и выходные файлы существуют с теми же хешами; если файл пропал или изменился, шаг выполняется заново. Шаги данных и гармонизации выполняются всегда: их результат на диск не сохраняется, а сами шаги быстрые. Обучение, прерванное посреди эпох, всегда начинается заново с нуля. Продолжение обучения с последнего чекпойнта не предусмотрено: при продолжении с чекпойнта не всё случайное состояние восстанавливается точно, и результат отличался бы от запуска без сбоя.
+
+Своя модель, её выходы и конфиг, с которым она получена, лежат в одной папке запуска и не могут разойтись. Внешняя модель лежит в `pretrained_root`, к ней это не относится. Отчёт по ссылке находит чужой эксперимент по имени. Гармонизированные снимки считаются на лету и не сохраняются.
 
 Поля `ResolvedPaths`:
 
 | Поле | Что это | Когда есть | Вход или выход |
 |---|---|---|---|
 | `run_folder` | папка запуска | всегда | выход: её создаёт запуск |
-| `dataset_folders` | папки выборок с нужным сидом разбиения | есть блок данных | вход |
+| `dataset_folders` | папки выборок, у каждой выборки со своим сидом разбиения | есть блок данных | вход |
 | `database_file` | файл базы данных | есть блок отчёта | вход |
 | `weights_file` | предобученные начальные веса для обучения | есть блок обучения и веса не `scratch` | вход |
 | `trained_model_file` | модель своего запуска: её сохраняет блок обучения и читает блок производительности | есть блок обучения | выход: файл создаёт запуск |
 | `model_file` | модель, взятая по ссылке: из другого эксперимента или внешняя | блока обучения нет, а блок производительности есть | вход |
+| `patients_file` | список пациентов обучения: на ком модель училась и по кому останавливалась; лежит рядом с моделью | есть блок обучения (выход) или модель взята из другого эксперимента (вход); у внешней модели нет | выход или вход |
+| `outputs_file` | таблица выходов: logit по каждому снимку | есть блок производительности | выход |
+| `logs_folder` | журналы обучения | есть блок обучения | выход |
+| `report_folder` | отчёт по запуску | отчёт вида `single_run` | выход |
 
-Правило: `ResolvedPaths` содержит каждый путь, который запуск читает или пишет, и для каждого пути известно, вход это или выход. Проверки на машине относятся только ко входам. Таблица описывает пути одного запуска. Пути для отчёта, который строится вне запуска, собирает `ExperimentConfig.resolve_report_paths` в объект `ReportPaths`.
+`trained_model_file` и `model_file` одновременно не бывают: модель задана ровно одним способом (межблочная проверка 2).
 
-Откуда берутся файлы: `dataset_folders` из `datasets_root`; `database_file` из одноимённого поля `MachineFolders`; `weights_file` и внешняя модель в `model_file` из `pretrained_root`; модель другого эксперимента в `model_file`, `run_folder` и `trained_model_file` из `results_root`.
+Правило: `ResolvedPaths` содержит каждый путь, который запуск читает или пишет, и для каждого пути известно, вход это или выход. Исключение составляют служебные файлы папки запуска (`config.yaml`, `paths.yaml`, `provenance.yaml`, `status.yaml`, `code.diff`): их место задаёт сама папка запуска. Проверки на машине относятся только ко входам. Таблица описывает пути одного запуска. Пути для отчёта, который строится вне запуска, собирает `ExperimentConfig.resolve_report_paths` в объект `ReportPaths`.
+
+Откуда берутся файлы: `dataset_folders` из `datasets_root`; `database_file` из одноимённого поля `MachineFolders`; `weights_file` и внешняя модель в `model_file` из `pretrained_root`; модель другого эксперимента в `model_file` и её `patients_file`, а также `run_folder`, `trained_model_file`, `outputs_file`, `logs_folder` и `report_folder` из `results_root`.
 
 Поля `ReportPaths`:
 
 | Поле | Что это |
 |---|---|
-| `report_folder` | куда сохраняется отчёт: папка `report` эксперимента или сравнения |
+| `report_folder` | куда сохраняется отчёт: папка `report` своего эксперимента; для отчёта по ссылке папка `results/<имя конфига>/`, а для `single_run` по ссылке внутри неё по папке на запуск |
 | `database_file` | файл базы данных |
-| `experiment_folders` | папки экспериментов, результаты которых читает отчёт: для `experiment` одна (свой эксперимент), для `comparison` по одной на каждое короткое имя из `experiments` |
+| `experiment_folders` | корневые папки экспериментов (в них лежат папки запусков и `report/`), результаты которых читает отчёт: для `experiment` по своим запускам одна (свой эксперимент), для отчёта по ссылке по одной на каждое короткое имя из `experiments` |
 
 ## Диаграмма 2. Состав блоков данных и обучения
 
@@ -244,7 +279,7 @@ results/
 classDiagram
     direction LR
 
-    class DataConfigV1 {
+    class PngClassificationCohortDataConfig {
         +image_format: str
         +datasets: dict~str, DatasetRef~
     }
@@ -257,13 +292,13 @@ classDiagram
         +data: str
         +parts: list~str~
     }
-    class TrainingConfigV1 {
+    class PngPeanBinaryClassificationTrainingConfig {
         +train_on: list~DataSelection~
         +validate_on: list~DataSelection~
         +model: ModelConfig
         +batch_size: int
         +balance_classes: bool
-        +augmentation: list~AugmentationConfig~
+        +augmentation: list~Augmentation~
         +input_normalization: InputNormalization
         +optimizer: OptimizerConfig
         +scheduler: SchedulerConfig
@@ -271,7 +306,7 @@ classDiagram
         +max_epochs: int
         +stopping: StoppingConfig
     }
-    class AugmentationConfig {
+    class Augmentation {
         <<abstract>>
         +name: str
     }
@@ -313,19 +348,19 @@ classDiagram
     }
 
 
-    DataConfigV1 *-- "1..*" DatasetRef : под короткими именами
-    TrainingConfigV1 *-- "1..*" DataSelection : train_on
-    TrainingConfigV1 *-- "0..*" DataSelection : validate_on
+    PngClassificationCohortDataConfig *-- "1..*" DatasetRef : под короткими именами
+    PngPeanBinaryClassificationTrainingConfig *-- "1..*" DataSelection : train_on
+    PngPeanBinaryClassificationTrainingConfig *-- "0..*" DataSelection : validate_on
     DataSelection ..> DatasetRef : ссылка по имени
-    TrainingConfigV1 *-- "0..*" AugmentationConfig : augmentation
-    AugmentationConfig <|-- Rotate90Augmentation
-    AugmentationConfig <|-- FlipAugmentation
-    TrainingConfigV1 *-- ModelConfig
-    TrainingConfigV1 *-- InputNormalization
-    TrainingConfigV1 *-- OptimizerConfig
-    TrainingConfigV1 *-- SchedulerConfig
-    TrainingConfigV1 *-- LossConfig
-    TrainingConfigV1 *-- StoppingConfig
+    PngPeanBinaryClassificationTrainingConfig *-- "0..*" Augmentation : augmentation
+    Augmentation <|-- Rotate90Augmentation
+    Augmentation <|-- FlipAugmentation
+    PngPeanBinaryClassificationTrainingConfig *-- ModelConfig
+    PngPeanBinaryClassificationTrainingConfig *-- InputNormalization
+    PngPeanBinaryClassificationTrainingConfig *-- OptimizerConfig
+    PngPeanBinaryClassificationTrainingConfig *-- SchedulerConfig
+    PngPeanBinaryClassificationTrainingConfig *-- LossConfig
+    PngPeanBinaryClassificationTrainingConfig *-- StoppingConfig
 ```
 
 ## Диаграмма 3. Состав блоков гармонизации, производительности и отчёта
@@ -334,14 +369,14 @@ classDiagram
 classDiagram
     direction LR
 
-    class HarmonizationConfigV1 {
+    class NoHarmonizationConfig {
         +method: str
     }
     class NameRegistry {
         класс с диаграммы 1
     }
 
-    class PerformanceConfigV1 {
+    class LogitsPerformanceConfig {
         +model: ModelSource | None
     }
     class ModelSource {
@@ -349,13 +384,13 @@ classDiagram
         +name: str
     }
 
-    class ReportConfigV1 {
+    class PngBinaryClassificationReportConfig {
         +type: str
         +experiments: dict~str, str~ | None
         +groups: dict~str, GroupConfig~
         +threshold: ThresholdConfig
         +ci: CIConfig
-        +sections: list~SectionConfig~
+        +sections: list~Section~
     }
     class GroupConfig {
         +experiment: str | None
@@ -369,13 +404,13 @@ classDiagram
     class ThresholdConfig {
         +rule: str
         +value: float | None
-        +chosen_on: str
+        +chosen_on: str | dict~str, str~ | None
     }
     class CIConfig {
         +n_resamples: int
         +level: float
     }
-    class SectionConfig {
+    class Section {
         <<abstract>>
         +name: str
     }
@@ -405,34 +440,37 @@ classDiagram
         +test: str
     }
 
-    HarmonizationConfigV1 ..> "1" NameRegistry : методы гармонизации
-    ReportConfigV1 ..> "2" NameRegistry : виды отчёта, разделы отчёта
-    PerformanceConfigV1 *-- "0..1" ModelSource : только без блока обучения
-    ReportConfigV1 *-- "0..*" GroupConfig : по тегам
-    ReportConfigV1 *-- ThresholdConfig
-    ReportConfigV1 *-- CIConfig
-    ReportConfigV1 *-- "1..*" SectionConfig
+    NoHarmonizationConfig ..> "1" NameRegistry : методы гармонизации
+    PngBinaryClassificationReportConfig ..> "2" NameRegistry : виды отчёта, разделы отчёта
+    LogitsPerformanceConfig *-- "0..1" ModelSource : только без блока обучения
+    PngBinaryClassificationReportConfig *-- "0..*" GroupConfig : по тегам
+    PngBinaryClassificationReportConfig *-- ThresholdConfig
+    PngBinaryClassificationReportConfig *-- CIConfig
+    PngBinaryClassificationReportConfig *-- "1..*" Section
     GroupConfig ..> DatasetRef : ссылка по имени
     ThresholdConfig ..> GroupConfig : тег группы
-    SectionConfig <|-- PassportSection
-    SectionConfig <|-- OverallSection
-    SectionConfig <|-- SubgroupsSection
-    SectionConfig <|-- ComparisonsSection
+    Section <|-- PassportSection
+    Section <|-- OverallSection
+    Section <|-- SubgroupsSection
+    Section <|-- ComparisonsSection
     OverallSection ..> GroupConfig : теги групп
     SubgroupsSection ..> GroupConfig : теги групп
     ComparisonsSection *-- "1..*" ComparisonItem
     ComparisonItem ..> GroupConfig : теги a и b
 
-    note for HarmonizationConfigV1 "заглушка: пока есть только method = none"
-    note for GroupConfig "поле experiment пишется<br/>только в отчёте вида comparison"
-    note for ReportConfigV1 "список experiments пишется<br/>только в отчёте вида comparison"
+    note for NoHarmonizationConfig "заглушка: пока есть только method = none"
+    note for ThresholdConfig "chosen_on: тег группы validation, только при youden;<br/>в отчёте по ссылке словарь эксперимент → тег"
+    note for GroupConfig "поле experiment пишется<br/>только в отчёте по ссылке"
+    note for PngBinaryClassificationReportConfig "список experiments пишется<br/>только в отчёте по ссылке"
+    note for ComparisonItem "допустимые тесты зависят от вида отчёта:<br/>single_run: bootstrap_unpaired, bootstrap_paired,<br/>для auc delong_unpaired, delong_paired;<br/>experiment: wilcoxon, paired_t;<br/>comparison: mann_whitney, welch_t"
 ```
 
 Пояснения:
 - `NameRegistry` и `DatasetRef` показаны без полей: это классы с диаграмм 1 и 2.
-- Блок гармонизации пока является заглушкой с единственным методом `none`. С первым настоящим методом блок расширится: имя метода, параметры метода (класс из реестра), по каким данным оцениваются параметры, к каким частям метод применяется.
-- Поле `experiment` у группы и список `experiments` у отчёта нужны отчёту вида `comparison`: в его конфиге нет блока данных, поэтому группа называет эксперимент, из сохранённых результатов которого берутся данные. Имя выборки тогда ищется в блоке данных сохранённого конфига этого эксперимента. В остальных видах отчёта писать их нельзя. На диаграмме у каждого из двух полей своя заметка.
-- В разделе `comparisons` поле `effect_size` задаёт размер эффекта (`cliffs_delta`), а допустимые тесты зависят от вида отчёта; см. «Сравнение экспериментов».
+- Гармонизация создаёт производные выборки под своими короткими именами (например, `B_to_A`), по одной на метод; остальные блоки ссылаются на них как на обычные выборки (`work_notes/config_summary.md`, «Блок гармонизации»). Вариант блока с настоящими методами пока не определён.
+- Блок гармонизации пока является заглушкой с единственным методом `none`. Параметры метода хранит класс из реестра методов: для `none` это `NoneHarmonizationMethod` без полей. Его не нужно путать с `NoHarmonizationConfig`, классом всего блока. С первым настоящим методом блок расширится: имя метода, параметры метода (класс из реестра), по каким данным оцениваются параметры, к каким частям метод применяется.
+- Поле `experiment` у группы и список `experiments` у отчёта нужны отчёту по ссылке: в его конфиге нет блока данных, поэтому группа называет эксперимент, из сохранённых результатов которого берутся данные. Имя выборки тогда ищется в блоке данных сохранённого конфига этого эксперимента. В отчёте по своим запускам писать их нельзя. Отчёт по ссылке бывает любого вида; `comparison` бывает только по ссылке. На диаграмме у каждого из двух полей своя заметка.
+- В разделе `comparisons` поле `effect_size` задаёт размер эффекта (`none`, `rank_biserial_paired` или `cliffs_delta`, по виду отчёта), а допустимые тесты зависят от вида отчёта; см. «Сравнение экспериментов».
 
 Источник модели (`ModelSource`):
 
@@ -441,7 +479,7 @@ classDiagram
 | `kind` | откуда модель | `experiment`, `external` |
 | `name` | имя эксперимента или внешней модели | строка |
 
-Запись в конфиге: `model: {kind: experiment, name: a1_e2_effusion_A}`. Указать оба источника сразу при такой записи нельзя, отдельная проверка не нужна.
+Запись в конфиге: `model: {kind: experiment, name: a1_e2_effusion_A}`. Сиды не пишутся: запуск берёт модель из запуска того эксперимента с теми же сидами разбиения у тех же коротких имён выборок и тем же сидом обучения, что в текущем `RunConfig`. Указать оба источника сразу при такой записи нельзя, отдельная проверка не нужна.
 
 Представление нормализации входа (`InputNormalization`):
 
@@ -467,15 +505,16 @@ classDiagram
 | `OptimizerConfig.momentum` | `float \| None` | не пишется, если `name` не `sgd` |
 | `StoppingConfig.patience` | `int \| None` | не пишется при `monitor: none` |
 | `InputNormalization.mean`, `std` | `list[float] \| None`; в объекте `None` только при `kind = "none"` | пишутся, только когда нормализация задана числами |
-| `PerformanceConfigV1.model` | `ModelSource \| None` | не пишется, если есть блок обучения |
+| `LogitsPerformanceConfig.model` | `ModelSource \| None` | не пишется, если есть блок обучения |
 | `ThresholdConfig.value` | `float \| None` | не пишется, если `rule` не `fixed` |
+| `ThresholdConfig.chosen_on` | `str \| dict[str, str] \| None` | не пишется при `rule: fixed`: порог задан числом, группа для его выбора не нужна |
 | `SubgroupsSection.age_groups` | `list[int] \| None` | не пишется, если в `by` нет `age_group` |
-| `ReportConfigV1.experiments` | `dict[str, str] \| None` | в отчёте `comparison` обязательно; в остальных видах писать нельзя |
-| `GroupConfig.experiment` | `str \| None` | в отчёте `comparison` обязательно; в остальных видах писать нельзя |
+| `PngBinaryClassificationReportConfig.experiments` | `dict[str, str] \| None` | в отчёте по ссылке обязательно; в отчёте по своим запускам писать нельзя |
+| `GroupConfig.experiment` | `str \| None` | в отчёте по ссылке обязательно; в отчёте по своим запускам писать нельзя |
 
 Списки всегда имеют тип списка, «нет» пишется пустым списком: `validate_on: []` (нет проверочных данных, тогда `stopping.monitor: none`), `augmentation: []`.
 
-Допустимые значения `ComparisonItem.test` зависят от вида отчёта: в `single_run` тест считается перевыборкой пациентов (`bootstrap_unpaired`, `bootstrap_paired`); в `experiment` и `comparison` тест считается по запускам (`mann_whitney`, `welch_t`).
+Допустимые значения `ComparisonItem.test` зависят от вида отчёта: в `single_run` тест считается перевыборкой пациентов (`bootstrap_unpaired`, `bootstrap_paired`), а для `metric: auc` допустим ещё кластерный по пациентам DeLong (`delong_unpaired`, `delong_paired`); в `experiment` тест парный по запускам (`wilcoxon`, `paired_t`): обе группы из одних и тех же запусков; в `comparison` тест непарный по запускам (`mann_whitney`, `welch_t`). `effect_size`: в `single_run` только `none` (размер эффекта даёт разность метрик с интервалом); в `experiment` `none` или `rank_biserial_paired`; в `comparison` `none` или `cliffs_delta`.
 
 Про `mean` и `std`. Столбцы «в классе» и «в YAML» отвечают на разные вопросы, и для этих двух полей они расходятся. При `input_normalization: imagenet` в YAML чисел нет, а в объекте `mean` и `std` заполнены: их подставляет код.
 
@@ -499,7 +538,7 @@ augmentation:
 
 Сравнение экспериментов:
 
-Сравнение двух экспериментов всегда непарное. Номер сида у разных выборок ничего не гарантирует: сид 3 в D110 и сид 3 в S120 являются разными разбиениями разных пациентов, поэтому запуски в пары не ставятся.
+Сравнение двух экспериментов всегда непарное. Номер сида у разных выборок ничего не гарантирует: сид 3 в D110 и сид 3 в S120 являются разными разбиениями разных пациентов, поэтому запуски в пары не ставятся. Парное по смыслу сравнение (одна модель на одних и тех же снимках, например исходные снимки и методы гармонизации) ставится внутри одного эксперимента через производные выборки гармонизации.
 
 Каждый запуск даёт одно значение метрики. Сравниваются два набора таких значений, по одному на эксперимент:
 1. Разница средних с доверительным интервалом; интервал считается перевыборкой запусков.
@@ -512,13 +551,15 @@ augmentation:
 
 ```yaml
 report:
-  version: v1
+  block_name: png_binary_classification
   type: comparison
   experiments: {x: a1_e2_effusion_A, y: a1_e3_effusion_B_to_A_quantile}
   groups:
+    x_val:  {experiment: x, data: A, parts: [validation], where: {}}
+    y_val:  {experiment: y, data: A, parts: [validation], where: {}}
     x_test: {experiment: x, data: B, parts: [test], where: {}}
     y_test: {experiment: y, data: B, parts: [test], where: {}}
-  threshold: {rule: youden, chosen_on: x_test}
+  threshold: {rule: youden, chosen_on: {x: x_val, y: y_val}}
   ci: {n_resamples: 2000, level: 0.95}
   sections:
     - name: passport
@@ -541,9 +582,9 @@ report:
 sequenceDiagram
     actor U as Ноутбук или скрипт
     participant P as ConfigParser
-    participant R as BlockRegistry блока
-    participant C as Класс версии блока
-    participant N as NameRegistry
+    participant R as Реестр блока (NameRegistry)
+    participant C as Класс варианта блока
+    participant N as Реестр внутри блока (NameRegistry)
     participant E as ExperimentConfig
 
     U->>P: parse("a1_e1.yaml")
@@ -551,9 +592,10 @@ sequenceDiagram
     P->>P: _check_top_level()
     Note over P: name, description и seeds обязательны,<br/>лишние ключи дают ошибку
     loop для каждого блока, который есть в файле (блок, которого нет, пропускается)
-        P->>R: get(section["version"])
-        alt версия зарегистрирована
-            R-->>P: класс версии, напр. TrainingConfigV1
+        P->>P: _parse_block(name, section)
+        P->>R: get(section["block_name"])
+        alt имя блока зарегистрировано
+            R-->>P: класс варианта, напр. PngPeanBinaryClassificationTrainingConfig
             P->>C: from_dict(section)
             Note over C: все параметры на месте, лишних ключей нет,<br/>значения допустимы, условные параметры согласованы,<br/>пустое значение YAML отвергается
             opt в блоке есть выбор по имени
@@ -565,8 +607,8 @@ sequenceDiagram
                 end
             end
             C-->>P: проверенный объект блока
-        else версии нет
-            R-->>P: ошибка "версия v2 не найдена, есть: v1"
+        else имени нет
+            R-->>P: ошибка "блок data: имя dicom_classification_cohort не найдено, есть: png_classification_cohort"
         end
     end
     P->>E: собрать ExperimentConfig
@@ -586,14 +628,14 @@ sequenceDiagram
 
     U->>M: ExperimentManager(config, machine)
     M->>E: expand_runs()
-    E-->>M: список RunConfig, по одному на пару сидов (у отчёта comparison список пуст)
+    E-->>M: список RunConfig, по одному на набор сидов (у отчёта по ссылке список пуст)
     loop для каждого RunConfig, до начала первого запуска
         M->>R: resolve_paths(machine)
         R-->>M: ResolvedPaths
         M->>R: check_on_machine(paths)
         R-->>M: файлы на месте либо ошибка с описанием
     end
-    opt есть отчёт вне запуска (вид experiment или comparison)
+    opt есть отчёт вне запуска (experiment по своим запускам или отчёт по ссылке)
         M->>E: resolve_report_paths(machine)
         E-->>M: ReportPaths
         M->>E: check_report_on_machine(paths)
@@ -601,65 +643,80 @@ sequenceDiagram
     end
     loop для каждого RunConfig
         alt папки запуска нет
-            M->>M: выполнить запуск
-            M->>M: сохранить RunConfig.to_dict() и ResolvedPaths.to_dict()
-        else папка есть, конфиг запуска совпадает
-            M->>M: пропустить запуск
+            M->>M: сохранить config.yaml, paths.yaml, provenance.yaml (и code.diff)
+            M->>M: выполнить шаги, обновляя status.yaml после каждого
         else папка есть, конфиг запуска отличается
             M-->>U: ошибка "смените имя эксперимента"
+        else конфиг совпадает, все шаги done
+            M->>M: пропустить запуск
+        else конфиг совпадает, запуск не завершён, код совпадает с provenance.yaml
+            M->>M: продолжить с первого неготового шага
+        else конфиг совпадает, запуск не завершён, код изменился
+            M-->>U: ошибка "код изменился, удалите папку запуска или смените имя"
         end
     end
-    opt есть отчёт вне запуска (вид experiment или comparison)
+    opt есть отчёт вне запуска (experiment по своим запускам или отчёт по ссылке)
         M->>M: построить отчёт и сохранить его в ReportPaths.report_folder
     end
 ```
 
-Когда строится отчёт. Шаги данных, гармонизации, обучения и производительности выполняются в каждом запуске. Отчёт вида `single_run` тоже строится в каждом запуске. Отчёт вида `experiment` строится один раз, после всех запусков эксперимента. Отчёт вида `comparison` запусков не имеет: он читает сохранённые результаты других экспериментов.
+Правила повторного запуска и признак готового шага описаны выше, в «Запись о происхождении запуска» и «Состояние запуска».
 
-Как `RunConfig` передаётся в пять шагов выполнения, здесь не показано: это содержание будущей диаграммы выполнения эксперимента.
+Когда строится отчёт. Шаги данных, гармонизации, обучения и производительности выполняются в каждом запуске. Отчёт вида `single_run` тоже строится в каждом запуске. Отчёт вида `experiment` строится один раз, после всех запусков эксперимента. Отчёт по ссылке (в том числе любой `comparison`) своих запусков не имеет: он читает сохранённые результаты готовых экспериментов и строится один раз.
+
+Как `RunConfig` передаётся в пять шагов выполнения: `experiment_implementation.md`.
 
 ## Проверки
 
 | Вид | Что проверяется | Кто выполняет | Нужен диск |
 |---|---|---|---|
-| 1. Структурные | внутри одной секции: обязательные параметры на месте, лишних ключей нет, значения допустимы, условные параметры согласованы, пустое значение YAML отвергается | `ConfigParser._check_top_level` для верхнего уровня; `from_dict` класса версии для блока | нет |
+| 1. Структурные | внутри одной секции: обязательные параметры на месте, лишних ключей нет, значения допустимы, условные параметры согласованы, пустое значение YAML отвергается | `ConfigParser._check_top_level` для верхнего уровня; `from_dict` класса варианта для блока | нет |
 | 2. Межблочные | согласованность блоков между собой | `ExperimentConfig.check_consistency()`; парсер вызывает его после сборки объекта | нет |
 | 3. На машине | существование и содержимое файлов | проверки запуска: `RunConfig.check_on_machine(paths)`; проверки отчёта, который строится вне запуска: `ExperimentConfig.check_report_on_machine(paths)`; оба вызывает `ExperimentManager` | да |
 
-К структурным проверкам относится и правило для полей сравнительного отчёта. В отчёте `comparison` список `experiments` и поле `experiment` у каждой группы обязательны; в остальных видах отчёта писать их нельзя. Запрет следует из общего правила «лишние ключи отвергаются».
+Структурные проверки, полный список:
+1. Верхний уровень: `name`, `description` и `seeds` обязательны, лишних ключей нет. В `seeds` ровно два ключа, `dataset` и `training`. `seeds.training` является непустым списком целых чисел без повторов. `seeds.dataset` является непустым словарём «короткое имя выборки → непустой список целых чисел»; все списки одной длины; повтор сида внутри списка допустим, два номера с одинаковым набором сидов всех выборок недопустимы. Выполняет `ConfigParser._check_top_level`.
+2. В каждой секции блока: все параметры варианта на месте, лишних ключей нет, пустое значение YAML отвергается.
+3. Значения допустимы (таблицы параметров блоков). В том числе: `image_format` в варианте `png_classification_cohort` только `png`; значение `race` в `by` и `where` пока недопустимо.
+4. Условные параметры проверяются в обе стороны: если параметр относится к выбранному варианту, он обязателен, если не относится, писать его нельзя. `top_k` пишется тогда и только тогда, когда `aggregation: topk`; `momentum` — когда `optimizer.name: sgd`; `patience` — когда `stopping.monitor` не `none`; `threshold.value` — когда `rule: fixed`; `threshold.chosen_on` — когда `rule: youden`; `age_groups` — когда в `by` есть `age_group`; `mean` и `std` — когда нормализация задана числами.
+5. Поля отчёта по ссылке: если в конфиге нет блока данных, список `experiments` и поле `experiment` у каждой группы обязательны, а `threshold.chosen_on` задаётся словарём; если блок данных есть, `experiments` и `experiment` писать нельзя, а `chosen_on` является одним тегом.
+6. `ComparisonItem.test` и `effect_size` берутся из набора, допустимого для вида отчёта (см. «Допустимые значения `ComparisonItem.test`»); тесты `delong_unpaired` и `delong_paired` допустимы только при `metric: auc`.
+7. Непустые списки: `seeds.dataset`, `seeds.training`, `data.datasets`, `train_on`, `metrics`, `sections`, `items`. Пустыми могут быть `validate_on`, `augmentation`, `plots`; условие `where` может быть `{}`.
+8. В `sections` раздел `passport` есть ровно один раз.
 
 Межблочные проверки, полный список:
-1. Сочетание блоков допустимо: блоки обучения и производительности требуют блока данных; отчёт видов `single_run` и `experiment`, в котором есть группы, тоже требует блока данных.
+1. Сочетание блоков допустимо: блоки обучения и производительности требуют блока данных. Отчёт по своим запускам требует блоков данных и производительности. Конфиг без блока данных является отчётом по ссылке: в нём есть только блок отчёта. Вид `comparison` бывает только по ссылке.
 2. Модель задана ровно одним способом: если есть блок производительности, то либо есть блок обучения, либо задан `performance.model`.
-3. Каждое имя выборки в `train_on`, `validate_on` и в группах отчёта есть в `data.datasets`. К группам отчёта вида `comparison` эта проверка не применяется: у них задано поле `experiment`, и имя выборки проверяется на машине (проверка на машине 6).
+3. Каждое имя выборки в `train_on`, `validate_on` и в группах отчёта есть в `data.datasets`. К группам отчёта по ссылке эта проверка не применяется: у них задано поле `experiment`, и имя выборки проверяется на машине (проверка на машине 5).
 4. Части из `validate_on` не входят в `train_on`. Если проверочных данных нет (`validate_on: []`), то `stopping.monitor: none`.
 5. Для выбранной архитектуры существует выбранный набор весов. Проверяется по каталогу моделей, без диска.
-6. Ссылки внутри отчёта целы: каждый тег в разделах отчёта и в `threshold.chosen_on` есть в `report.groups`; в отчёте `comparison` поле `experiment` каждой группы называет короткое имя из списка `experiments`.
+6. Ссылки внутри отчёта целы: каждый тег в разделах отчёта и в `threshold.chosen_on` есть в `report.groups`; группа из `chosen_on` содержит только часть validation; в отчёте по ссылке поле `experiment` каждой группы называет короткое имя из списка `experiments`, в `chosen_on` (если он пишется) есть ровно по одному тегу на каждый эксперимент, и группа под ключом эксперимента относится к этому эксперименту.
+7. Отчёт по ссылке: в `experiments` для видов `single_run` и `experiment` ровно один эксперимент, для `comparison` два и больше; имя конфига (`name`) не совпадает ни с одним именем из `experiments`, потому что отчёт по ссылке не пишет в папку чужого эксперимента.
+8. Ключи `seeds.dataset` в точности совпадают с короткими именами в `data.datasets`. Производные выборки гармонизации своих сидов не имеют.
 
 Проверки на машине, полный список:
-1. Формат изображений и названия частей совпадают с сертификатом выборки; нужные сиды разбиения в выборке есть.
+1. Формат изображений, задача (`task`), версия (`dataset_version`) и названия частей совпадают с сертификатом выборки; у каждой выборки есть все сиды из её списка в `seeds.dataset`.
 2. Файл предобученных весов существует, если веса не `scratch`.
-3. Запуск, из которого берётся модель, существует и содержит файл модели, если модель задана ссылкой.
+3. Запуск, из которого берётся модель, существует и содержит файл модели и список пациентов обучения, если модель задана ссылкой на эксперимент. Запуск ищется по тем же сидам разбиения у тех же коротких имён и тому же сиду обучения.
 4. Файл базы данных существует, если в конфиге есть блок отчёта. Нужна и отчёту, который строится вне запуска.
-5. Если блока производительности в конфиге нет, а отчёт есть, сохранённые выходы уже лежат на диске.
-6. Для группы, которая ссылается на другой эксперимент: его сохранённые результаты существуют, и имя выборки есть в блоке данных его сохранённого конфига. Нужна только отчёту, который строится вне запуска: такие группы есть лишь в отчёте `comparison`.
+5. Для отчёта по ссылке: каждый эксперимент из `experiments` существует, все его запуски завершены и содержат сохранённые выходы, а имя выборки каждой группы есть в блоке данных сохранённого конфига её эксперимента. В отчёте `experiment` по своим запускам групп со ссылкой нет, поэтому там проверка 5 ничего не проверяет.
 
 Проверки на машине выполняются для всех запусков до начала первого. Тогда ошибка в пути обнаруживается сразу, а не после нескольких часов обучения.
 
-Кто выполняет проверки на машине. Проверки 1 … 5 относятся к запуску, их выполняет `RunConfig.check_on_machine`. Отчёту, который строится вне запуска (виды `experiment` и `comparison`), нужны проверки 4 и 6; их выполняет `ExperimentConfig.check_report_on_machine`, так как у отчёта `comparison` запусков нет. Обе проверки на машине вызывает `ExperimentManager` до начала первого запуска. Готовые выходы своих запусков отчёт `experiment` перед стартом не проверяет: их создадут сами запуски.
+Кто выполняет проверки на машине. Проверки 1 … 4 относятся к запуску, их выполняет `RunConfig.check_on_machine`. Отчёту, который строится вне запуска (`experiment` по своим запускам и любой отчёт по ссылке), нужны проверки 4 и 5; их выполняет `ExperimentConfig.check_report_on_machine`, так как у отчёта по ссылке запусков нет. Обе проверки на машине вызывает `ExperimentManager` до начала первого запуска. Готовые выходы своих запусков отчёт `experiment` перед стартом не проверяет: их создадут сами запуски.
 
-Правило для будущих правок: проверка, которой нужен диск, не попадает в `check_consistency()`. Если проверка состоит из двух половин, она разносится по двум спискам. Пример: «блоки обучения и производительности требуют блока данных» стоит в межблочных проверках, а «отчёту без блока производительности нужны готовые выходы на диске» в проверках на машине.
+Правило для будущих правок: проверка, которой нужен диск, не попадает в `check_consistency()`. Если проверка состоит из двух половин, она разносится по двум спискам. Пример: «каждое имя выборки в группах есть в `data.datasets`» стоит в межблочных проверках, а «имя выборки группы по ссылке есть в сохранённом конфиге её эксперимента» в проверках на машине.
 
-При расчёте отчёта проверяется ещё одно: парный тест допустим только для групп с одними и теми же снимками.
+При расчёте отчёта проверяется ещё одно: парный тест (`bootstrap_paired`, `delong_paired`) допустим только для групп с одними и теми же снимками.
 
-## Регистрация версии и имени в коде (эскиз)
+## Регистрация имени в коде (эскиз)
 
 ```python
-data_registry = BlockRegistry("data")
+data_blocks = NameRegistry("data block")
 
-@data_registry.register("v1")
+@data_blocks.register("png_classification_cohort")
 @dataclass(frozen=True)
-class DataConfigV1(DataConfig):
+class PngClassificationCohortDataConfig(DataConfig):
     image_format: str
     datasets: dict[str, DatasetRef]
 
@@ -668,11 +725,11 @@ harmonization_methods = NameRegistry("harmonization method")
 
 @harmonization_methods.register("none")
 @dataclass(frozen=True)
-class NoHarmonization:
+class NoneHarmonizationMethod:
     pass
 ```
 
-Для новой версии блока рядом пишется `DataConfigV2(DataConfig)` с `register("v2")`. Для нового метода гармонизации рядом пишется класс его параметров с `register("<имя>")`. Остальной код не меняется.
+Для нового варианта блока рядом пишется новый класс, например `DicomClassificationCohortDataConfig(DataConfig)`, с `register("dicom_classification_cohort")`. Для нового метода гармонизации рядом пишется класс его параметров с окончанием `…HarmonizationMethod` и `register("<имя>")`. Остальной код не меняется.
 
 ## Полный пример конфига (эксперимент 1)
 
@@ -685,11 +742,12 @@ description: >
   или SCINTILLATOR 120 kVp) по PNG-снимку здоровых пациентов в проекции PA.
 
 seeds:
-  dataset: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  dataset:
+    main: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
   training: [42]
 
 data:
-  version: v1
+  block_name: png_classification_cohort
   image_format: png
   datasets:
     main:
@@ -698,11 +756,11 @@ data:
       dataset_version: v1.0.0
 
 harmonization:
-  version: v1
+  block_name: no_harmonization
   method: none
 
 training:
-  version: v1
+  block_name: png_pean_binary_classification
   train_on:    [{data: main, parts: [training]}]
   validate_on: [{data: main, parts: [validation]}]
   model:
@@ -729,10 +787,10 @@ training:
     patience: 25
 
 performance:
-  version: v1
+  block_name: logits
 
 report:
-  version: v1
+  block_name: png_binary_classification
   type: experiment
   groups:
     validation:  {data: main, parts: [validation], where: {}}
@@ -756,13 +814,15 @@ report:
       plots: [forest]
     - name: comparisons
       correction: none
+      effect_size: rank_biserial_paired
       items:
-        - {a: test_female, b: test_male, metric: auc, test: bootstrap_unpaired}
+        - {a: test_female, b: test_male, metric: auc, test: wilcoxon}
 ```
 
 ## Что ещё не определено
 
-Всё, что ниже, отложено намеренно и не мешает чтению конфига.
+Всё, что ниже, отложено намеренно и не мешает чтению конфига. Подробнее: `work_notes/config_summary.md`, «Открыто»; общий список вопросов: `work_notes/experiment_config.md`.
 
-- Как реестр версий хранит реализацию шага: одна запись с классом параметров и классом шага или два реестра с общим ключом. Определяется в диаграмме выполнения эксперимента вместе с внутренним устройством `ExperimentManager`: как внутри запуска выполняются пять шагов. Порядок его вызовов уже показан на диаграмме 5.
-- Параметры настоящих методов гармонизации: пока есть только заглушка `none`.
+- Вариант блока гармонизации с настоящими методами: запись производных выборок, параметры методов, `fit_on` и `apply_to` (вопрос 8). Пока есть только заглушка `none`.
+- Пишется ли `seeds` в конфиге без блока данных (отчёт по ссылке) (вопрос 7).
+- Формат имени папки запуска (вопрос 1).
