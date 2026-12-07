@@ -10,6 +10,7 @@ from ..checks import INVALID, Reader, p_choice, p_experiment_name, p_external_mo
 from ..errors import Collector
 from ..registry import performance_blocks
 from .base import BlockContext, PerformanceConfig, build
+from .refs import ModelRef
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,9 @@ class LogitsPerformanceConfig(PerformanceConfig):
     @classmethod
     def _read_fields(cls, ck: Collector, reader: Reader, context: BlockContext) -> Any:
         return build({"model": reader.opt("model", ModelSource.read)})
+
+    def model_ref(self) -> ModelRef | None:
+        return None if self.model is None else ModelRef(kind=self.model.kind, name=self.model.name)
 
     def _fields_to_dict(self) -> dict:
         return {} if self.model is None else {"model": self.model.to_dict()}

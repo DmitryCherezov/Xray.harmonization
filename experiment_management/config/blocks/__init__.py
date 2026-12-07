@@ -12,6 +12,7 @@ from .base import (
 from .data import DataSelection, DatasetRef, PngClassificationCohortDataConfig
 from .harmonization import NoHarmonizationConfig, NoneHarmonizationMethod
 from .performance import LogitsPerformanceConfig, ModelSource
+from .refs import ArchitectureRef, GroupRef, ModelRef, SelectionRef, TagRef
 from .report import (
     CIConfig,
     ComparisonItem,
@@ -42,6 +43,7 @@ from .training import (
 )
 
 __all__ = [
+    "ArchitectureRef",
     "Augmentation",
     "BlockConfig",
     "BlockContext",
@@ -55,11 +57,13 @@ __all__ = [
     "ExperimentReportType",
     "FlipAugmentation",
     "GroupConfig",
+    "GroupRef",
     "HarmonizationConfig",
     "InputNormalization",
     "LogitsPerformanceConfig",
     "LossConfig",
     "ModelConfig",
+    "ModelRef",
     "ModelSource",
     "NoHarmonizationConfig",
     "NoneHarmonizationMethod",
@@ -75,9 +79,11 @@ __all__ = [
     "Rotate90Augmentation",
     "SchedulerConfig",
     "Section",
+    "SelectionRef",
     "SingleRunReportType",
     "StoppingConfig",
     "SubgroupsSection",
+    "TagRef",
     "ThresholdConfig",
     "TrainingConfig",
 ]

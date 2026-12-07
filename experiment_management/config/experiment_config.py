@@ -12,15 +12,7 @@ from .blocks.base import (
     ReportConfig,
     TrainingConfig,
 )
-from .blocks.data import PngClassificationCohortDataConfig, selection_parts
-from .blocks.performance import LogitsPerformanceConfig
-from .blocks.report import (
-    ComparisonsSection,
-    OverallSection,
-    PngBinaryClassificationReportConfig,
-    SubgroupsSection,
-)
-from .blocks.training import PngPeanBinaryClassificationTrainingConfig
+from .blocks.refs import SelectionRef, parts_by_data
 from .errors import BLOCK_ORDER, ConfigError, Violation, cross_block, structural
 from .model_weights import ARCHITECTURE_WEIGHTS
 from .seeds import SeedsConfig
@@ -156,19 +148,21 @@ class ExperimentConfig:
 
 
 class _Checks:
+    """Межблочные проверки 1–12.
+
+    Блоки читаются только через абстрактные методы типов из ``blocks/base.py``:
+    поля и классы конкретных вариантов здесь неизвестны, поэтому новый вариант
+    блока проверяется так же, как первый.
+    """
+
     def __init__(self, config: ExperimentConfig) -> None:
         self.c = config
         self.out: list[Violation] = []
-        self.data = config.data if isinstance(config.data, PngClassificationCohortDataConfig) else None
-        self.training = (
-            config.training if isinstance(config.training, PngPeanBinaryClassificationTrainingConfig) else None
-        )
-        self.performance = (
-            config.performance if isinstance(config.performance, LogitsPerformanceConfig) else None
-        )
-        self.report = (
-            config.report if isinstance(config.report, PngBinaryClassificationReportConfig) else None
-        )
+        self.data = config.data
+        self.harmonization = config.harmonization
+        self.training = config.training
+        self.performance = config.performance
+        self.report = config.report
 
     def add(self, number: int, place: str, message: str) -> None:
         self.out.append(Violation(place, message, cross_block(number)))
@@ -194,15 +188,15 @@ class _Checks:
             return
         if c.report is not None and c.performance is None:
             self.add(1, "report", "отчёт по своим запускам требует блоков data и performance; блока performance нет")
-        if self.report is not None and self.report.type == "comparison":
+        if self.report is not None and self.report.report_type_name() == "comparison":
             self.add(1, "report.type", "вид comparison бывает только в отчёте по ссылке (без блока data)")
 
     # 2
     def check_2(self) -> None:
-        if self.c.performance is None or self.performance is None:
+        if self.performance is None:
             return
-        has_training = self.c.training is not None
-        has_model = self.performance.model is not None
+        has_training = self.training is not None
+        has_model = self.performance.model_ref() is not None
         if has_training and has_model:
             self.add(
                 2,
@@ -220,34 +214,44 @@ class _Checks:
     def check_3(self) -> None:
         if self.data is None:
             return
-        known = set(self.data.datasets)
+        known = set(self.data.dataset_sources())
         available = ", ".join(sorted(known))
 
-        def check(place: str, name: str) -> None:
-            if name not in known:
-                self.add(3, place, f"выборки {name} нет в data.datasets, есть: {available}")
+        def check(selections: list[SelectionRef]) -> None:
+            for selection in selections:
+                if selection.data not in known:
+                    self.add(
+                        3,
+                        f"{selection.place}.data",
+                        f"выборки {selection.data} нет в data.datasets, есть: {available}",
+                    )
 
+        if self.harmonization is not None:
+            check(self.harmonization.selections())
         if self.training is not None:
-            for key in ("train_on", "validate_on"):
-                for i, selection in enumerate(getattr(self.training, key)):
-                    check(f"training.{key}[{i}].data", selection.data)
-        if self.report is not None and not self.report.by_reference:
-            for tag, group in self.report.groups.items():
-                check(f"report.groups.{tag}.data", group.data)
-        # fit_on / apply_to: у варианта no_harmonization их нет (вариант с методами не реализован).
+            check(self.training.train_selections())
+            check(self.training.validation_selections())
+        if self.report is not None and self.report.referenced_experiments() is None:
+            for tag, group in self.report.group_refs().items():
+                if group.data not in known:
+                    self.add(
+                        3,
+                        f"report.groups.{tag}.data",
+                        f"выборки {group.data} нет в data.datasets, есть: {available}",
+                    )
 
     # 4
     def check_4(self) -> None:
         t = self.training
         if t is None:
             return
-        train = selection_parts(t.train_on)
-        for i, selection in enumerate(t.validate_on):
-            place = f"training.validate_on[{i}]"
+        train = parts_by_data(t.train_selections())
+        validation = t.validation_selections()
+        for selection in validation:
             if selection.data not in train:
                 self.add(
                     4,
-                    f"{place}.data",
+                    f"{selection.place}.data",
                     f"выборки {selection.data} нет в train_on: останавливать по выборке, "
                     "на которой модель не учится, нельзя",
                 )
@@ -256,28 +260,31 @@ class _Checks:
             if overlap:
                 self.add(
                     4,
-                    f"{place}.parts",
+                    f"{selection.place}.parts",
                     f"части {', '.join(overlap)} выборки {selection.data} есть и в train_on, и в validate_on",
                 )
-        if not t.validate_on and t.stopping.monitor != "none":
+        monitor = t.stopping_monitor()
+        if not validation and monitor is not None:
+            place, metric = monitor
             self.add(
                 4,
-                "training.stopping.monitor",
+                place,
                 f"validate_on: [] (проверочных данных нет), поэтому stopping.monitor должен быть none, "
-                f"указано {t.stopping.monitor}",
+                f"указано {metric}",
             )
 
     # 5
     def check_5(self) -> None:
-        t = self.training
-        if t is None:
+        architecture = None if self.training is None else self.training.architecture()
+        if architecture is None:
             return
-        allowed = ARCHITECTURE_WEIGHTS.get(t.model.name)
-        if allowed is not None and t.model.weights not in allowed:
+        allowed = ARCHITECTURE_WEIGHTS.get(architecture.name)
+        if allowed is not None and architecture.weights not in allowed:
             self.add(
                 5,
                 "training.model.weights",
-                f"для архитектуры {t.model.name} нет весов {t.model.weights}, есть: {', '.join(sorted(allowed))}",
+                f"для архитектуры {architecture.name} нет весов {architecture.weights}, "
+                f"есть: {', '.join(sorted(allowed))}",
             )
 
     # 6
@@ -285,7 +292,7 @@ class _Checks:
         r = self.report
         if r is None:
             return
-        groups = r.groups
+        groups = r.group_refs()
 
         def check_tag(place: str, tag: str) -> bool:
             if tag not in groups:
@@ -293,17 +300,10 @@ class _Checks:
                 return False
             return True
 
-        for i, section in enumerate(r.sections):
-            place = f"report.sections[{i}]"
-            if isinstance(section, (OverallSection, SubgroupsSection)):
-                for j, tag in enumerate(section.groups):
-                    check_tag(f"{place}.groups[{j}]", tag)
-            if isinstance(section, ComparisonsSection):
-                for j, item in enumerate(section.items):
-                    check_tag(f"{place}.items[{j}].a", item.a)
-                    check_tag(f"{place}.items[{j}].b", item.b)
+        for ref in r.group_tag_refs():
+            check_tag(ref.place, ref.tag)
 
-        chosen = r.threshold.chosen_on
+        chosen = r.threshold_chosen_on()
         if isinstance(chosen, str):
             chosen_tags = {"": chosen}
         elif isinstance(chosen, dict):
@@ -312,7 +312,7 @@ class _Checks:
             chosen_tags = {}
         for key, tag in chosen_tags.items():
             place = "report.threshold.chosen_on" + (f".{key}" if key else "")
-            if check_tag(place, tag) and groups[tag].parts != ["validation"]:
+            if check_tag(place, tag) and groups[tag].parts != ("validation",):
                 self.add(
                     6,
                     place,
@@ -320,8 +320,8 @@ class _Checks:
                     f"указано: {', '.join(groups[tag].parts)}",
                 )
 
-        if r.by_reference:
-            experiments = r.experiments or {}
+        experiments = r.referenced_experiments()
+        if experiments is not None:
             for tag, group in groups.items():
                 if group.experiment not in experiments:
                     self.add(
@@ -357,17 +357,18 @@ class _Checks:
     # 7
     def check_7(self) -> None:
         r = self.report
-        if r is None or not r.by_reference:
+        experiments = None if r is None else r.referenced_experiments()
+        if experiments is None:
             return
-        experiments = r.experiments or {}
+        report_type = r.report_type_name()
         count = len(experiments)
-        if r.type in ("single_run", "experiment") and count != 1:
+        if report_type in ("single_run", "experiment") and count != 1:
             self.add(
                 7,
                 "report.experiments",
-                f"в отчёте по ссылке вида {r.type} должен быть ровно один эксперимент, указано: {count}",
+                f"в отчёте по ссылке вида {report_type} должен быть ровно один эксперимент, указано: {count}",
             )
-        if r.type == "comparison" and count < 2:
+        if report_type == "comparison" and count < 2:
             self.add(
                 7,
                 "report.experiments",
@@ -397,7 +398,7 @@ class _Checks:
     def check_8(self) -> None:
         if self.data is None or self.c.seeds is None:
             return
-        datasets = set(self.data.datasets)
+        datasets = set(self.data.dataset_sources())
         seeds = set(self.c.seeds.dataset)
         for name in sorted(datasets - seeds):
             self.add(8, "seeds.dataset", f"у выборки {name} из data.datasets нет списка сидов")
@@ -408,9 +409,9 @@ class _Checks:
     def check_9(self) -> None:
         if self.data is None or self.c.seeds is None:
             return
-        by_source: dict[tuple[str, str, str], list[str]] = {}
-        for name, ref in self.data.datasets.items():
-            by_source.setdefault((ref.dataset, ref.task, ref.dataset_version), []).append(name)
+        by_source: dict[object, list[str]] = {}
+        for name, source in self.data.dataset_sources().items():
+            by_source.setdefault(source, []).append(name)
         for names in by_source.values():
             if len(names) < 2:
                 continue
@@ -425,20 +426,22 @@ class _Checks:
 
     # 10
     def check_10(self) -> None:
-        # Гармонизация без цепочек (apply_to / fit_on): у варианта no_harmonization
-        # этих полей нет; проверка появится вместе с вариантом с настоящими методами.
+        # Цепочки гармонизации (apply_to / fit_on): правило появится вместе с вариантом
+        # с настоящими методами; ссылки на выборки из них уже проверяет проверка 3
+        # через ``HarmonizationConfig.selections()``.
         return
 
     # 11
     def check_11(self) -> None:
         t, r = self.training, self.report
-        if t is None or r is None or r.threshold.rule != "youden":
+        if t is None or r is None or r.threshold_rule() != "youden":
             return
-        tag = r.threshold.chosen_on
-        if not isinstance(tag, str) or tag not in r.groups:
+        tag = r.threshold_chosen_on()
+        groups = r.group_refs()
+        if not isinstance(tag, str) or tag not in groups:
             return
-        group = r.groups[tag]
-        train = selection_parts(t.train_on)
+        group = groups[tag]
+        train = parts_by_data(t.train_selections())
         place = "report.threshold.chosen_on"
         if group.data not in train:
             self.add(
@@ -459,9 +462,10 @@ class _Checks:
     # 12
     def check_12(self) -> None:
         p, r = self.performance, self.report
-        if p is None or r is None or p.model is None:
+        model = None if p is None else p.model_ref()
+        if model is None or r is None:
             return
-        if p.model.kind == "external" and r.threshold.rule != "fixed":
+        if model.kind == "external" and r.threshold_rule() != "fixed":
             self.add(
                 12,
                 "report.threshold.rule",

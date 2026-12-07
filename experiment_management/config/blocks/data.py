@@ -19,6 +19,7 @@ from ..checks import (
 from ..errors import Collector
 from ..registry import data_blocks
 from .base import BlockContext, DataConfig, build
+from .refs import DatasetSource, SelectionRef
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,14 @@ class DataSelection:
     def to_dict(self) -> dict:
         return {"data": self.data, "parts": list(self.parts)}
 
+    def ref(self, place: str) -> SelectionRef:
+        """Ссылка для межблочных проверок; ``place`` — путь к этой записи."""
+        return SelectionRef(place=place, data=self.data, parts=tuple(self.parts))
+
+
+def selection_refs(selections: list[DataSelection], place: str) -> list[SelectionRef]:
+    return [selection.ref(f"{place}[{i}]") for i, selection in enumerate(selections)]
+
 
 def p_selections(*, nonempty: bool) -> Any:
     return p_list(DataSelection.read, nonempty=nonempty)
@@ -116,6 +125,9 @@ class PngClassificationCohortDataConfig(DataConfig):
             }
         )
 
+    def dataset_sources(self) -> dict[str, DatasetSource]:
+        return {name: (ref.dataset, ref.task, ref.dataset_version) for name, ref in self.datasets.items()}
+
     def _fields_to_dict(self) -> dict:
         return {
             "image_format": self.image_format,
@@ -130,4 +142,5 @@ __all__ = [
     "p_parts",
     "p_selections",
     "selection_parts",
+    "selection_refs",
 ]

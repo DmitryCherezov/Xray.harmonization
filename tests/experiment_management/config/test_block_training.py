@@ -294,3 +294,21 @@ def test_structural_3_custom_normalization_finite(rich, expect_error, key, value
 def test_structural_2_normalization_non_string_key(rich, expect_error):
     rich["training"]["input_normalization"][1] = "x"
     expect_error(rich, f"{T}, input_normalization.1", "ключ должен быть строкой", S(2))
+
+
+# --- заморозка 2026-12-07: веса ImageNet только для трёх каналов ---------------
+
+
+def test_structural_3_imagenet_weights_need_three_channels(e1, expect_error):
+    e1["training"]["model"].update({"name": "pean_resnet18", "weights": "imagenet", "in_channels": 1})
+    expect_error(e1, f"{T}, model.weights", "imagenet", "in_channels: 3", S(3))
+
+
+def test_imagenet_weights_with_three_channels_read(e1, parse):
+    e1["training"]["model"].update({"name": "pean_resnet18", "weights": "imagenet", "in_channels": 3})
+    assert parse(e1).training.model.weights == "imagenet"
+
+
+def test_scratch_weights_with_one_channel_read(e1, parse):
+    e1["training"]["model"].update({"in_channels": 1})
+    assert parse(e1).training.model.in_channels == 1

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from ..checks import INVALID, Reader, S3, p_str
 from ..errors import Collector, ConfigError
+from .refs import ArchitectureRef, DatasetSource, GroupRef, ModelRef, SelectionRef, TagRef
 
 
 @dataclass(frozen=True)
@@ -71,29 +73,90 @@ class BlockConfig(ABC):
         return {"block_name": self.block_name, **self._fields_to_dict()}
 
 
+# Абстрактные типы блоков. Межблочные проверки читают блок только через методы
+# ниже, а не через поля варианта: новый вариант (DICOM, гармонизация с методами)
+# без этих методов не создастся, и проверки не пропустятся молча. Если проверка
+# к варианту не относится, метод явно возвращает ``[]`` или ``None``.
+
+
 @dataclass(frozen=True)
 class DataConfig(BlockConfig, ABC):
     BLOCK: ClassVar[str] = "data"
+
+    @abstractmethod
+    def dataset_sources(self) -> Mapping[str, DatasetSource]:
+        """Короткое имя выборки → ключ источника; у копий одной выборки ключи равны.
+
+        Проверки 3, 8, 9.
+        """
 
 
 @dataclass(frozen=True)
 class HarmonizationConfig(BlockConfig, ABC):
     BLOCK: ClassVar[str] = "harmonization"
 
+    @abstractmethod
+    def selections(self) -> list[SelectionRef]:
+        """Все ссылки на выборки (``fit_on``, ``apply_to``); проверки 3 и 10."""
+
 
 @dataclass(frozen=True)
 class TrainingConfig(BlockConfig, ABC):
     BLOCK: ClassVar[str] = "training"
+
+    @abstractmethod
+    def train_selections(self) -> list[SelectionRef]:
+        """Данные обучения (``train_on``); проверки 3, 4, 11."""
+
+    @abstractmethod
+    def validation_selections(self) -> list[SelectionRef]:
+        """Проверочные данные (``validate_on``); проверки 3, 4."""
+
+    @abstractmethod
+    def stopping_monitor(self) -> tuple[str, str] | None:
+        """(место, метрика остановки) или ``None``, если остановки по метрике нет; проверка 4."""
+
+    @abstractmethod
+    def architecture(self) -> ArchitectureRef | None:
+        """Архитектура и начальные веса; ``None`` — проверка 5 не применяется."""
 
 
 @dataclass(frozen=True)
 class PerformanceConfig(BlockConfig, ABC):
     BLOCK: ClassVar[str] = "performance"
 
+    @abstractmethod
+    def model_ref(self) -> ModelRef | None:
+        """Модель не из этого конфига или ``None``; проверки 2 и 12."""
+
 
 @dataclass(frozen=True)
 class ReportConfig(BlockConfig, ABC):
     BLOCK: ClassVar[str] = "report"
+
+    @abstractmethod
+    def report_type_name(self) -> str:
+        """Вид отчёта (``single_run``, ``experiment``, ``comparison``); проверки 1, 7."""
+
+    @abstractmethod
+    def referenced_experiments(self) -> dict[str, str] | None:
+        """Короткое имя → имя эксперимента в отчёте по ссылке; ``None`` — отчёт по своим запускам."""
+
+    @abstractmethod
+    def group_refs(self) -> dict[str, GroupRef]:
+        """Тег → группа; проверки 3, 6, 11."""
+
+    @abstractmethod
+    def group_tag_refs(self) -> list[TagRef]:
+        """Ссылки на теги групп из разделов отчёта; проверка 6."""
+
+    @abstractmethod
+    def threshold_rule(self) -> str:
+        """Правило порога (``youden``, ``fixed``); проверки 11, 12."""
+
+    @abstractmethod
+    def threshold_chosen_on(self) -> str | dict[str, str] | None:
+        """Тег группы выбора порога, словарь «эксперимент → тег» или ``None``; проверки 6, 11."""
 
 
 def build(fields: dict) -> dict | Any:

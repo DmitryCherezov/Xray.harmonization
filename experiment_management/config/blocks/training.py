@@ -36,7 +36,8 @@ from ..errors import Collector
 from ..model_weights import architectures
 from ..registry import UnknownNameError, augmentations, training_blocks
 from .base import BlockContext, TrainingConfig, build
-from .data import DataSelection, p_selections
+from .data import DataSelection, p_selections, selection_refs
+from .refs import ArchitectureRef, SelectionRef
 
 
 def _obj(cls: type, fields: Any) -> Any:
@@ -74,6 +75,15 @@ class ModelConfig:
             }
         )
         reader.finish()
+        if fields is not INVALID and fields["weights"] == "imagenet" and fields["in_channels"] != 3:
+            # Веса ImageNet обучены на трёх каналах; при другом числе каналов первый слой
+            # остался бы без весов (код модели молча их выбрасывает).
+            ck.add(
+                reader.at("weights"),
+                f"веса imagenet допустимы только при model.in_channels: 3, указано {fields['in_channels']}",
+                S3,
+            )
+            return INVALID
         return _obj(cls, fields)
 
     def to_dict(self) -> dict:
@@ -439,6 +449,19 @@ class PngPeanBinaryClassificationTrainingConfig(TrainingConfig):
                 )
                 ok = False
         return ok
+
+    def train_selections(self) -> list[SelectionRef]:
+        return selection_refs(self.train_on, f"{self.BLOCK}.train_on")
+
+    def validation_selections(self) -> list[SelectionRef]:
+        return selection_refs(self.validate_on, f"{self.BLOCK}.validate_on")
+
+    def stopping_monitor(self) -> tuple[str, str] | None:
+        monitor = self.stopping.monitor
+        return None if monitor == "none" else (f"{self.BLOCK}.stopping.monitor", monitor)
+
+    def architecture(self) -> ArchitectureRef | None:
+        return ArchitectureRef(name=self.model.name, weights=self.model.weights)
 
     def _fields_to_dict(self) -> dict:
         return {

@@ -39,6 +39,7 @@ from ..errors import Collector, structural
 from ..registry import UnknownNameError, report_blocks, report_sections, report_types
 from .base import BlockContext, ReportConfig, build
 from .data import p_parts
+from .refs import GroupRef, TagRef
 
 S5 = structural(5)
 S6 = structural(6)
@@ -255,6 +256,14 @@ class Section(ABC):
     def to_dict(self) -> dict:
         return {"name": self.name, **self._params_to_dict()}
 
+    def group_tag_refs(self, place: str) -> list[TagRef]:
+        """Ссылки раздела на теги групп; ``place`` — путь к разделу."""
+        return []
+
+
+def _groups_tag_refs(groups: list[str], place: str) -> list[TagRef]:
+    return [TagRef(f"{place}.groups[{j}]", tag) for j, tag in enumerate(groups)]
+
 
 def _group_tags(ck: Collector, value: Any, place: str) -> Any:
     return p_str_list(nonempty=True, empty_check=S3)(ck, value, place)
@@ -288,6 +297,9 @@ class OverallSection(Section):
 
     def _params_to_dict(self) -> dict:
         return {"groups": list(self.groups), "metrics": list(self.metrics), "plots": list(self.plots)}
+
+    def group_tag_refs(self, place: str) -> list[TagRef]:
+        return _groups_tag_refs(self.groups, place)
 
 
 def _by(ck: Collector, value: Any, place: str) -> Any:
@@ -349,6 +361,9 @@ class SubgroupsSection(Section):
             {"min_group_size": self.min_group_size, "metrics": list(self.metrics), "plots": list(self.plots)}
         )
         return result
+
+    def group_tag_refs(self, place: str) -> list[TagRef]:
+        return _groups_tag_refs(self.groups, place)
 
 
 @dataclass(frozen=True)
@@ -440,6 +455,13 @@ class ComparisonsSection(Section):
             "effect_size": self.effect_size,
             "items": [item.to_dict() for item in self.items],
         }
+
+    def group_tag_refs(self, place: str) -> list[TagRef]:
+        refs = []
+        for j, item in enumerate(self.items):
+            refs.append(TagRef(f"{place}.items[{j}].a", item.a))
+            refs.append(TagRef(f"{place}.items[{j}].b", item.b))
+        return refs
 
 
 def read_section(ck: Collector, value: Any, place: str, context: SectionContext) -> Any:
@@ -573,6 +595,33 @@ class PngBinaryClassificationReportConfig(ReportConfig):
                 "sections": reader.req("sections", _sections(section_context)),
             }
         )
+
+    # Методы для межблочных проверок
+
+    def report_type_name(self) -> str:
+        return self.type
+
+    def referenced_experiments(self) -> dict[str, str] | None:
+        return None if self.experiments is None else dict(self.experiments)
+
+    def group_refs(self) -> dict[str, GroupRef]:
+        return {
+            tag: GroupRef(experiment=group.experiment, data=group.data, parts=tuple(group.parts))
+            for tag, group in self.groups.items()
+        }
+
+    def group_tag_refs(self) -> list[TagRef]:
+        refs: list[TagRef] = []
+        for i, section in enumerate(self.sections):
+            refs.extend(section.group_tag_refs(f"{self.BLOCK}.sections[{i}]"))
+        return refs
+
+    def threshold_rule(self) -> str:
+        return self.threshold.rule
+
+    def threshold_chosen_on(self) -> str | dict[str, str] | None:
+        chosen = self.threshold.chosen_on
+        return dict(chosen) if isinstance(chosen, dict) else chosen
 
     def _fields_to_dict(self) -> dict:
         result: dict[str, Any] = {"type": self.type}
