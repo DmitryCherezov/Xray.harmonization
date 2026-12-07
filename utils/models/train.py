@@ -12,9 +12,17 @@ from utils.models.training.data_module import ImageClassificationDataModule
 
 PROFILE = "default"
 
+# Absolute paths of the base directories on this computer.
+# Paths in config/<PROFILE>.yaml are stored relative to these roots.
+ROOTS = {
+    "datasets": r"E:\000.datasets",
+    "database": r"E:\003.DataBase",
+    "cohorts": r"E:\004.cohorts",
+}
+
 
 def main() -> None:
-    settings = DataSetsSettings.build(PROFILE)
+    settings = DataSetsSettings.build(PROFILE, roots=ROOTS)
 
     L.seed_everything(
         1,
@@ -23,14 +31,14 @@ def main() -> None:
 
     # Dataset ---------------------------------------------------------
     dataset_catalog = load_dataset_catalog(
-        settings.ap_detection_config
+        settings.domain_detection_config
     )
 
     dataset = dataset_catalog.get(
         dataset_name="d110_s120_PA_acquisition_parameters_detection",
-        task="ap-detection",
+        task="domain-detection",
         version="v1.0.0",
-        seed=settings.ap_detection_seed[0],
+        seed=settings.domain_detection_seed[0],
     )
 
     data_module = ImageClassificationDataModule(
@@ -60,7 +68,9 @@ def main() -> None:
         model=network,
         learning_rate=1e-3,
         optimizer_name="Adam",
-        gamma=0.7,
+        lr_factor=0.5,
+        lr_patience=2,  # below EarlyStopping patience (5)
+        min_lr=1e-6,
         decision_threshold=0.5,
     )
 

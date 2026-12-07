@@ -1,32 +1,46 @@
-MIMIC_IV_root: E:\000.datasets\MIMIC-IV.v3.1
-MIMIC_CXR_root: E:\000.datasets\MIMIC-CXR.v2.1
-MIMIC_CXR_JPG_root: E:\000.datasets\MIMIC-CXR-JPG.v2.1
+# Paths are stored RELATIVE to named base directories (roots).
+# The absolute paths of the roots are NOT stored here: pass them in code,
+# usually in the first cell of a notebook:
+#
+#   ROOTS = {
+#       "datasets": r"E:\000.datasets",
+#       "database": r"E:\003.DataBase",
+#       "cohorts":  r"E:\004.cohorts",
+#   }
+#   settings = DataSetsSettings.build("default", roots=ROOTS)
+#
+# Path entry format:  {root: <root name>, path: <path relative to root>}
+# Use '/' as separator, it works on Windows and Linux.
+# A plain absolute path (old format) is still accepted.
+#
+# Optional fallback values of the roots (used only when a root is not
+# passed in code). Leave empty to keep this file machine-independent.
+ROOTS:
+  datasets:
+  database:
+  cohorts:
 
-DB_root: E:\003.DataBase\001.Xray-Harmonization
+MIMIC_IV_root:      {root: datasets, path: MIMIC-IV.v3.1}
+MIMIC_CXR_root:     {root: datasets, path: MIMIC-CXR.v2.1}
+MIMIC_CXR_JPG_root: {root: datasets, path: MIMIC-CXR-JPG.v2.1}
+
+DB_root: {root: database, path: 001.Xray-Harmonization}
 DB_name: mimic-iv-v3.1.db
 SQL_script_name: create_hosp_sqlite.sql
 
-AP_DETECTION_CONFIG: E:\004.cohorts\Xray-Harmonization\ap-detection
-AP_DETECTION_DATA: E:\004.cohorts\Xray-Harmonization\ap-detection
-AP_DETECTION_VERSION: v1.0.0
-AP_DETECTION_SEED: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+DOMAIN_DETECTION_CONFIG: {root: cohorts, path: Xray-Harmonization/domain-detection}
+DOMAIN_DETECTION_DATA:   {root: cohorts, path: Xray-Harmonization/domain-detection}
+DOMAIN_DETECTION_VERSION: v1.0.0
+DOMAIN_DETECTION_SEED: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
-D90_ATELECTASIS_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\atelectasis\d90
+D90_ATELECTASIS_DIAGNOSING_DATASET:      {root: cohorts, path: Xray-Harmonization/atelectasis/d90}
+D90_CARDIOMEGALITY_DIAGNOSING_DATASET:   {root: cohorts, path: Xray-Harmonization/cardiomegality/d90}
+D90_PLEURAL_EFFUSION_DIAGNOSING_DATASET: {root: cohorts, path: Xray-Harmonization/pleural-effusion/d90}
 
-D90_CARDIOMEGALITY_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\cardiomegality\d90
+D110_ATELECTASIS_DIAGNOSING_DATASET:      {root: cohorts, path: Xray-Harmonization/atelectasis/d110}
+D110_CARDIOMEGALITY_DIAGNOSING_DATASET:   {root: cohorts, path: Xray-Harmonization/cardiomegality/d110}
+D110_PLEURAL_EFFUSION_DIAGNOSING_DATASET: {root: cohorts, path: Xray-Harmonization/pleural-effusion/d110}
 
-D90_PLEURAL_EFFUSION_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\pleural-effusion\d90
-
-D110_ATELECTASIS_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\atelectasis\d110
-
-D110_CARDIOMEGALITY_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\cardiomegality\d110
-
-D110_PLEURAL_EFFUSION_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\pleural-effusion\d110
-
-S120_ATELECTASIS_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\atelectasis\s120
-
-S120_CARDIOMEGALITY_DIAGNOSING_DATASET: E:\004.cohorts\Xray-Harmonization\cardiomegality\s120
-
-S120_PLEURAL_EFFUSION_DIAGNOSING_DATASET: E:\004.cohorts\X-Harmonization\\pleural-effusion\s120
-
-
+S120_ATELECTASIS_DIAGNOSING_DATASET:      {root: cohorts, path: Xray-Harmonization/atelectasis/s120}
+S120_CARDIOMEGALITY_DIAGNOSING_DATASET:   {root: cohorts, path: Xray-Harmonization/cardiomegality/s120}
+S120_PLEURAL_EFFUSION_DIAGNOSING_DATASET: {root: cohorts, path: Xray-Harmonization/pleural-effusion/s120}

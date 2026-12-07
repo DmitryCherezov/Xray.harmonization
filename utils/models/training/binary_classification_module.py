@@ -15,7 +15,11 @@ class BinaryClassificationModule(L.LightningModule):
         optimizer_name: str = "Adam",
         momentum: float = 0.2,
         weight_decay: float = 0.0,
-        gamma: float = 0.7,
+        lr_factor: float = 0.5,
+        lr_patience: int = 5,
+        min_lr: float = 1e-6,
+        lr_monitor: str = "val_loss",
+        lr_monitor_mode: str = "min",
         decision_threshold: float = 0.5,
         pos_weight: float | None = None,
     ) -> None:
@@ -29,7 +33,11 @@ class BinaryClassificationModule(L.LightningModule):
         self.optimizer_name = optimizer_name
         self.momentum = momentum
         self.weight_decay = weight_decay
-        self.gamma = gamma
+        self.lr_factor = lr_factor
+        self.lr_patience = lr_patience
+        self.min_lr = min_lr
+        self.lr_monitor = lr_monitor
+        self.lr_monitor_mode = lr_monitor_mode
         self.decision_threshold = decision_threshold
 
         if pos_weight is None:
@@ -259,13 +267,25 @@ class BinaryClassificationModule(L.LightningModule):
         else:
             raise ValueError(f"Unknown optimizer: {self.optimizer_name}")
 
-        scheduler = torch.optim.lr_scheduler.StepLR(
+        # The learning rate is reduced only when the monitored validation
+        # metric stops improving for lr_patience epochs:
+        #   lr <- max(lr * lr_factor, min_lr)
+        # Keep lr_patience well below the EarlyStopping patience, so the
+        # model gets a few reductions before training is stopped.
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
             optimizer,
-            step_size=1,
-            gamma=self.gamma,
+            mode=self.lr_monitor_mode,
+            factor=self.lr_factor,
+            patience=self.lr_patience,
+            min_lr=self.min_lr,
         )
 
         return {
             "optimizer": optimizer,
-            "lr_scheduler": scheduler,
+            "lr_scheduler": {
+                "scheduler": scheduler,
+                "monitor": self.lr_monitor,
+                "interval": "epoch",
+                "frequency": 1,
+            },
         }

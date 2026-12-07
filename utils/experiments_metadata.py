@@ -13,7 +13,7 @@ class DatasetReportMetadata:
 
 
 
-def get_AP_detection_dataset_metadata() -> DatasetReportMetadata:
+def get_domain_detection_dataset_metadata() -> DatasetReportMetadata:
     return DatasetReportMetadata(
         title="Acquisition Parameter Detection Dataset",
         task_description=(

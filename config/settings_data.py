@@ -1,6 +1,6 @@
 from dataclasses import dataclass
-from typing import Dict, Any
-from pathlib import Path
+from typing import Dict, Any, Mapping
+from pathlib import Path, PureWindowsPath
 import yaml
 import os
 from config.settings_project import ProjectPaths
@@ -10,7 +10,10 @@ from config.settings_project import ProjectPaths
 #   CONSTANTS
 ###############################################################################
 
-_config_instance = None
+_config_instances: dict[str, "YamlConfigManager"] = {}
+
+# Section of the YAML file with the base directories (roots).
+ROOTS_KEY = "ROOTS"
 
 
     #DB_path: Path
@@ -27,10 +30,10 @@ class DataSetsSettings:
     DB_name: Path
     SQL_script: Path
     
-    ap_detection_config: Path
-    ap_detection_data: Path
-    ap_detection_version: str
-    ap_detection_seed: tuple[int, ...]
+    domain_detection_config: Path
+    domain_detection_data: Path
+    domain_detection_version: str
+    domain_detection_seed: tuple[int, ...]
 
     ### Need to update the rest of the datasets
     d90_atelectasis_diagnosing_dataset: Path
@@ -46,74 +49,75 @@ class DataSetsSettings:
     s120_pleural_effusion_diagnosing_dataset: Path
 
     @classmethod
-    def build(cls, profile:str='default') -> "DataSetsSettings":
+    def build(
+        cls,
+        profile: str = 'default',
+        roots: Mapping[str, str | Path] | None = None,
+    ) -> "DataSetsSettings":
+        """
+        Build the settings from config/<profile>.yaml.
+
+        Paths in the YAML file are stored relative to named base
+        directories (roots), for example:
+
+            MIMIC_IV_root: {root: datasets, path: MIMIC-IV.v3.1}
+
+        The absolute paths of the roots are passed here, usually at the
+        top of a notebook:
+
+            settings = DataSetsSettings.build(
+                "default",
+                roots={"datasets": "E:/000.datasets", ...},
+            )
+
+        A root given here overrides the same root in the ROOTS section of
+        the YAML file. A plain absolute path in the YAML file is still
+        accepted; a plain relative path is resolved against the project
+        root.
+        """
         conf = _get_config(profile)
+        all_roots = _merge_roots(conf.get(ROOTS_KEY), roots)
+
+        def resolve(key: str) -> Path:
+            return _resolve_path(conf.get(key), all_roots, key)
+
         return cls(
-            MIMIC_IV_root = Path(
-                conf.get('MIMIC_IV_root')
-            ),
+            MIMIC_IV_root = resolve('MIMIC_IV_root'),
             
-            MIMIC_CXR_root = Path(
-                conf.get('MIMIC_CXR_root')
-            ),
+            MIMIC_CXR_root = resolve('MIMIC_CXR_root'),
             
-            MIMIC_CXR_JPG_root = Path(
-                conf.get('MIMIC_CXR_JPG_root')
-            ),
+            MIMIC_CXR_JPG_root = resolve('MIMIC_CXR_JPG_root'),
 
-            DB_name = Path( conf.get('DB_root') ) / \
-                conf.get('DB_name'),
+            DB_name = resolve('DB_root') / conf.get('DB_name'),
 
-            SQL_script = Path( 'sql_scripts' ) / \
+            SQL_script = ProjectPaths.build().sql_scripts / \
                 conf.get('SQL_script_name'),
 
-            ap_detection_config = Path(
-                conf.get('AP_DETECTION_CONFIG')
+            domain_detection_config = resolve('DOMAIN_DETECTION_CONFIG'),
+
+            domain_detection_data = resolve('DOMAIN_DETECTION_DATA'),
+
+            domain_detection_version = str(
+                            conf.get('DOMAIN_DETECTION_VERSION')
             ),
 
-            ap_detection_data = Path(
-                conf.get('AP_DETECTION_DATA')
+            domain_detection_seed = _parse_seeds(
+                conf.get('DOMAIN_DETECTION_SEED'),
+                'DOMAIN_DETECTION_SEED',
             ),
 
-            ap_detection_version = str(
-                            conf.get('AP_DETECTION_VERSION')
-            ),
+            d90_atelectasis_diagnosing_dataset = resolve('D90_ATELECTASIS_DIAGNOSING_DATASET'),
+            d90_cardiomegality_diagnosing_dataset = resolve('D90_CARDIOMEGALITY_DIAGNOSING_DATASET'),
+            d90_pleural_effusion_diagnosing_dataset = resolve('D90_PLEURAL_EFFUSION_DIAGNOSING_DATASET'),
 
-            ap_detection_seed = _parse_seeds(
-                conf.get('AP_DETECTION_SEED'),
-                'AP_DETECTION_SEED',
-            ),
+            d110_atelectasis_diagnosing_dataset = resolve('D110_ATELECTASIS_DIAGNOSING_DATASET'),
+            d110_cardiomegality_diagnosing_dataset = resolve('D110_CARDIOMEGALITY_DIAGNOSING_DATASET'),
+            d110_pleural_effusion_diagnosing_dataset = resolve('D110_PLEURAL_EFFUSION_DIAGNOSING_DATASET'),
 
-            d90_atelectasis_diagnosing_dataset = Path(
-                conf.get('D90_ATELECTASIS_DIAGNOSING_DATASET')
-            ),
-            d90_cardiomegality_diagnosing_dataset = Path(
-                conf.get('D90_CARDIOMEGALITY_DIAGNOSING_DATASET')
-            ),
-            d90_pleural_effusion_diagnosing_dataset = Path(
-                conf.get('D90_PLEURAL_EFFUSION_DIAGNOSING_DATASET')
-            ),
+            s120_atelectasis_diagnosing_dataset = resolve('S120_ATELECTASIS_DIAGNOSING_DATASET'),
+            s120_cardiomegality_diagnosing_dataset = resolve('S120_CARDIOMEGALITY_DIAGNOSING_DATASET'),
 
-            d110_atelectasis_diagnosing_dataset = Path(
-                conf.get('D110_ATELECTASIS_DIAGNOSING_DATASET')
-            ),
-            d110_cardiomegality_diagnosing_dataset = Path(
-                conf.get('D110_CARDIOMEGALITY_DIAGNOSING_DATASET')
-            ),
-            d110_pleural_effusion_diagnosing_dataset = Path(
-                conf.get('D110_PLEURAL_EFFUSION_DIAGNOSING_DATASET')
-            ),
-
-            s120_atelectasis_diagnosing_dataset = Path(
-                conf.get('S120_ATELECTASIS_DIAGNOSING_DATASET')
-            ),
-            s120_cardiomegality_diagnosing_dataset = Path(
-                conf.get('S120_CARDIOMEGALITY_DIAGNOSING_DATASET')
-            ),
-
-            s120_pleural_effusion_diagnosing_dataset = Path(
-                conf.get('S120_PLEURAL_EFFUSION_DIAGNOSING_DATASET')
-            )
+            s120_pleural_effusion_diagnosing_dataset = resolve('S120_PLEURAL_EFFUSION_DIAGNOSING_DATASET')
 
             
         )
@@ -193,6 +197,36 @@ class YamlConfigManager:
         if autosave:
             self.save()
 
+    def set_path(
+        self,
+        param_name: str,
+        absolute_path: str | Path,
+        root_name: str,
+        root_path: str | Path,
+        autosave: bool = True,
+    ) -> None:
+        """
+        Store an absolute path in the YAML file relative to a root.
+
+        Example:
+            manager.set_path(
+                "MIMIC_IV_root",
+                "E:/000.datasets/MIMIC-IV.v3.1",
+                root_name="datasets",
+                root_path="E:/000.datasets",
+            )
+        writes
+            MIMIC_IV_root: {root: datasets, path: MIMIC-IV.v3.1}
+
+        Only the root name is saved; the absolute root path is not.
+        """
+        relative_path = to_relative_path(absolute_path, root_path)
+        self.set(
+            param_name,
+            {"root": root_name, "path": relative_path},
+            autosave=autosave,
+        )
+
 ###############################################################################
 #   UTIL FUNCTIONS
 ###############################################################################
@@ -204,23 +238,132 @@ def _load_yaml(path: Path) -> Dict[str, Any]:
         return yaml.safe_load(f)
 '''
 
-def _get_config(profile: str = "default"):
-    global _config_instance
-
-    if _config_instance is None:
+def _get_config(profile: str = "default") -> "YamlConfigManager":
+    """
+    Return the config manager of a profile (one cached instance per
+    profile). Raises FileNotFoundError if config/<profile>.yaml is missing.
+    """
+    if profile not in _config_instances:
         paths = ProjectPaths.build()
         yaml_path = paths.config / f"{profile}.yaml"
-        _config_instance = YamlConfigManager(yaml_path)
+        if not yaml_path.exists():
+            raise FileNotFoundError(f"Config profile not found: {yaml_path}")
+        _config_instances[profile] = YamlConfigManager(yaml_path)
 
-    return _config_instance
+    return _config_instances[profile]
+
+
+def _is_absolute(path: str | Path) -> bool:
+    """
+    True for absolute paths of the current OS and for Windows paths with
+    a drive letter (E:/...), also when they are checked on Linux.
+    """
+    return Path(path).is_absolute() or bool(PureWindowsPath(str(path)).drive)
+
+
+def _merge_roots(
+    yaml_roots: Mapping[str, Any] | None,
+    roots: Mapping[str, str | Path] | None,
+) -> dict[str, Path]:
+    """
+    Combine the roots from the YAML file with the roots passed in code.
+    Roots passed in code win. Empty roots are ignored. Every root must be
+    an absolute path.
+    """
+    merged: dict[str, Path] = {}
+
+    for source in (yaml_roots or {}, roots or {}):
+        for name, value in source.items():
+            if value is None or str(value).strip() == "":
+                continue
+            root = Path(value).expanduser()
+            if not _is_absolute(root):
+                raise ValueError(
+                    f"Root '{name}' must be an absolute path. "
+                    f"Received: {value}"
+                )
+            merged[str(name)] = root
+
+    return merged
+
+
+def _resolve_path(
+    value: Any,
+    roots: Mapping[str, Path],
+    field_name: str,
+) -> Path:
+    """
+    Turn a path value from the YAML file into an absolute Path.
+
+    Accepted forms:
+        {root: <root name>, path: <relative path>}  -> roots[name] / path
+        "<absolute path>"                          -> used as is
+        "<relative path>"                          -> project root / path
+    """
+    if value is None:
+        raise ValueError(f"{field_name} is missing in the config.")
+
+    if isinstance(value, Mapping):
+        root_name = value.get("root")
+        relative = value.get("path") or "."
+
+        if root_name not in roots:
+            raise ValueError(
+                f"{field_name} uses root '{root_name}', but this root was "
+                f"not given. Pass it to DataSetsSettings.build("
+                f"roots={{'{root_name}': <absolute path>}}). "
+                f"Known roots: {sorted(roots) or 'none'}"
+            )
+
+        if _is_absolute(str(relative)):
+            raise ValueError(
+                f"{field_name}: 'path' must be relative to root "
+                f"'{root_name}'. Received: {relative}"
+            )
+
+        return roots[root_name] / Path(str(relative))
+
+    path = Path(str(value)).expanduser()
+    if _is_absolute(path):
+        return path
+
+    return ProjectPaths.build().root / path
+
+
+def to_relative_path(
+    absolute_path: str | Path,
+    root_path: str | Path,
+) -> str:
+    """
+    Express an absolute path relative to a root, with '/' separators,
+    so that the result works on Windows and Linux.
+    Raises ValueError if the path is not inside the root.
+    """
+    absolute_path = Path(absolute_path).expanduser()
+    root_path = Path(root_path).expanduser()
+
+    if not _is_absolute(absolute_path) or not _is_absolute(root_path):
+        raise ValueError(
+            "Both paths must be absolute. "
+            f"Received: {absolute_path}, {root_path}"
+        )
+
+    try:
+        relative = absolute_path.relative_to(root_path)
+    except ValueError:
+        raise ValueError(
+            f"Path {absolute_path} is not inside root {root_path}."
+        ) from None
+
+    return relative.as_posix() or "."
 
 
 def _parse_seeds(value: Any, field_name: str) -> tuple[int, ...]:
     """
     Convert a seed value from the YAML config into a tuple of integers.
 
-    Accepts a single integer (AP_DETECTION_SEED: 1) or a list of integers
-    (AP_DETECTION_SEED: [1, 2, 3]). A missing value gives an empty tuple.
+    Accepts a single integer (DOMAIN_DETECTION_SEED: 1) or a list of integers
+    (DOMAIN_DETECTION_SEED: [1, 2, 3]). A missing value gives an empty tuple.
     Duplicate seeds are removed; the original order is kept.
     """
     if value is None:
@@ -251,8 +394,11 @@ def _parse_seeds(value: Any, field_name: str) -> tuple[int, ...]:
 ###############################################################################
 
 
-def load_csv_settings(yaml_profile: str = "default") -> CSVSettings:
-    paths = DataSetsSettings.build()
+def load_csv_settings(
+    yaml_profile: str = "default",
+    roots: Mapping[str, str | Path] | None = None,
+) -> CSVSettings:
+    paths = DataSetsSettings.build(yaml_profile, roots=roots)
 
     hosp_root = Path( os.path.join(
         paths.MIMIC_IV_root,

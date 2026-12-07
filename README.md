@@ -27,20 +27,20 @@ Previous studies have shown that such scanner- and protocol-induced variability 
 </p>
 ## 2. Aims
 <p align="justify">
-This project aims to investigate how image normalization and harmonization techniques affect the reliability and fairness of AI-based diagnostic models trained on heterogeneous X-ray datasets.  
-The main objectives are as follows:
+This project studies how technical acquisition parameters of chest X-rays (detector type, tube voltage, exposure) affect deep-learning diagnostic models, and which harmonization methods reduce this influence without destroying diagnostically relevant information. The domain is treated as a whole acquisition configuration: in PA images of MIMIC-CXR, detector type and tube voltage are confounded (DIRECT 110 kVp and SCINTILLATOR 120 kVp), so their separate effects cannot be isolated.
 </p>
 
-1. **Compare data normalization methods**  
-   Evaluate and contrast multiple normalization and harmonization techniques (e.g., histogram matching, z-score normalization, quantile mapping, and physics-based corrections) applied to X-ray datasets acquired from scanners with varying technical characteristics.
+Research questions:
 
-2. **Assess their impact on diagnostic models**  
-   Quantify how different normalization approaches influence the performance, calibration, and generalization of AI-based diagnostic models across diverse imaging sources and acquisition conditions.
+1. **Identification.** Is domain information (the acquisition configuration) recoverable from the image itself?
+2. **Effect on diagnosis.** Does a domain change degrade diagnostic quality and cross-domain transfer?
+3. **Harmonization efficiency.** Does harmonization improve transfer, and which methods (histogram matching, quantile mapping, optimal transport) work best?
+4. **Data-format dependence.** Do the answers to 1–3 change between 8-bit PNG and DICOM?
+5. **Target-domain choice.** Which domain is the better harmonization target, and where does diagnosis work best?
 
-3. **Develop practical guidelines**  
-   Formulate recommendations for selecting optimal normalization strategies that improve diagnostic consistency, fairness, and robustness across imaging environments.
-
-
+<p align="justify">
+Removing domain information is not success by itself: it must be shown that diagnostic information is preserved and that transfer improves. A null result is an admissible outcome. The current design is described in `PROJECT_CONTEXT.md` and `work_notes/` (outside this repository).
+</p>
 
 ## 3. MIMIC Collection
 <p align="justify">
@@ -66,12 +66,12 @@ Together, these datasets form a complementary ecosystem: MIMIC-IV provides compr
 <p align="justify">
 MIMIC-IV provides detailed clinical information derived from electronic health records, including patient demographics, hospital admissions, diagnoses, procedures, and laboratory measurements. The MIMIC-CXR dataset contains chest radiographs stored in DICOM format together with associated radiology reports and imaging metadata, including acquisition parameters and scanner-related information. In contrast, the MIMIC-CXR-JPEG dataset provides the same chest radiographs converted to JPEG images and includes annotations extracted from radiology reports, organized into structured CSV files with disease labels suitable for training and evaluating diagnostic machine learning models.
 
-In this prokject we used the following versions of the datasets:
-MIMIC‑IV: 2.1
+In this project we used the following versions of the datasets:
+MIMIC‑IV: 3.1
 MIMIC‑CXR: 2.1
-MIMIC‑CXR‑JPG: 3.1
+MIMIC‑CXR‑JPG: 2.1
 
-## 3.1 NLP-Based Label Extraction
+### 3.1 NLP-Based Label Extraction
 <p align="justify">
 In MIMIC-CXR-JPG, CheXpert disease labels are generated automatically from the free-text radiology report associated with each imaging study, rather than being manually assigned to individual images. The CheXpert labeler is a rule-based NLP system that searches clinically relevant report sections, especially the impression section, for mentions of predefined chest X-ray observations such as atelectasis, cardiomegaly, consolidation, edema, pleural effusion, pneumonia, pneumothorax, support devices, and no finding. For each detected observation, the labeler analyzes the surrounding text to determine whether the finding is stated as present, explicitly absent, or uncertain, using rules for negation and uncertainty expressions. These mention-level decisions are then aggregated into one study-level label per observation. In the resulting MIMIC-CXR-JPG CheXpert label file, values typically indicate 
 
@@ -101,7 +101,7 @@ Thus:
 
 Control studies were defined as studies without positive CheXpert labels for the analyzed disease categories.
 
-## 5. Database
+## 4. Database
 
 <p align="justify">
 The clinical and annotation data in the MIMIC datasets are originally provided in the form of CSV files. Given the large volume of information and the substantial number of patients included in the dataset, directly working with CSV files becomes inefficient for querying and data analysis. Therefore, the CSV tables were converted into a relational database structure.
@@ -110,47 +110,47 @@ The clinical and annotation data in the MIMIC datasets are originally provided i
 The schema description provided by the dataset authors follows a format typically designed for enterprise-level relational database management systems, such as PostgreSQL or Oracle, using standard SQL Data Definition Language (DDL) conventions. While this format is well-suited for production environments, it introduces unnecessary complexity and infrastructure overhead for research-oriented workflows.
 
 <p align="justify">
-Considering that this project is focused on data analysis rather than transactional processing, and does not require intensive concurrent read/write operations, the use of heavyweight database systems is not justified. Instead, a lightweight relational database approach was adopted. The database schema was adapted to be compatible with MySQL-style typing, providing a balance between structural clarity and ease of use.
+Considering that this project is focused on data analysis rather than transactional processing, and does not require intensive concurrent read/write operations, the use of heavyweight database systems is not justified. Instead, a lightweight relational database approach was adopted. The database schema was adapted to SQLite typing, providing a balance between structural clarity and ease of use.
 
 <p align="justify">
-For the design and visualization of the database structure, the schema was modeled using dbdiagram.io. The corresponding schema definition file is included in the repository, allowing users to recreate the database structure in any preferred relational database system if needed. In this project, MySQL is used as the primary reference implementation.
+For the design and visualization of the database structure, the schema was modeled using dbdiagram.io. The corresponding schema definition file is included in the repository, allowing users to recreate the database structure in any preferred relational database system if needed. In this project, SQLite is used as the primary implementation (database file `mimic-iv-v3.1.db`); the PostgreSQL script is kept as an alternative.
 
 <p align="justify">
 It is also important to note that the original dataset schema primarily focuses on patient information and clinical annotations. In order to support the goals of this project, additional tables were introduced to capture scanner-related metadata, including acquisition settings. This extension enables joint analysis of both medical data and technical imaging parameters, which is essential for studying the impact of acquisition variability on model performance.
 
-For diagram designe used: https://dbdiagram.io/
+For diagram design used: https://dbdiagram.io/
 The DBML code is stored in ./sql_scripts/database_diagram.dbml
 The SQL code for DB creation is stored in ./sql_scripts/create_hosp_postgresql.sql
-The MySQL code for DB creation is stored in ./sql_scripts/create_hosp_sqlite.sql
+The SQLite code for DB creation (used in this project) is stored in ./sql_scripts/create_hosp_sqlite.sql
 
 
 
-## 6. Code Description
+## 5. Code Description
 
 To download the dataset use `python/download_data.ipynb`. It is important to note that you have to get an access to the data prior start downloading.
 
-### 6.1 Dataset Creation
+### 5.1 Dataset Creation
 
-### 6.2 Aquisition Information Deriving
+### 5.2 Acquisition Information Deriving
 
-### 6.3 Training model for Scanner Type Classification
+### 5.3 Training model for Scanner Type Classification
 #### Labeling and Diagnosing
 
 <p align="justify">
 Based on radiologist feedback, several MIMIC-CXR labels have substantial clinical overlap. Cardiomegaly and enlarged cardiomediastinum can be combined because they describe essentially the same finding. Consolidation and pneumonia may also be merged for practical analysis, since pneumonia is the most common cause of consolidation and is often difficult to distinguish confidently on chest X-ray without clinical information. Lung opacity is a nonspecific finding that may represent consolidation, pneumonia, atelectasis, or pulmonary edema; therefore, it should be treated as a broad overlapping category rather than as a distinct disease. The remaining labels—fracture, lung lesion, pleural effusion, pleural other, pneumothorax, atelectasis, and edema—should generally be considered separate entities.
 
-### 6.4 Deep Feature Extraction and Analysis
+### 5.4 Deep Feature Extraction and Analysis
 
 
-### 6.5 Harmonization
+### 5.5 Harmonization
 
-#### 6.5.1 Min/Max Harmonization
+#### 5.5.1 Min/Max Harmonization
 
-#### 6.5.2 Distribution Function Harmonization
+#### 5.5.2 Distribution Function Harmonization
 
-#### 6.5.3 Harmonization in Fourier Space
+#### 5.5.3 Harmonization in Fourier Space
 
-#### 6.5.4 Image Size Impact on Harmonization
+#### 5.5.4 Image Size Impact on Harmonization
 
 
 
