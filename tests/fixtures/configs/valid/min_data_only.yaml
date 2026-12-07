@@ -1,0 +1,17 @@
+# Минимальный конфиг: только блок данных и сиды.
+name: min_data_only
+description: Только блок данных, без обучения и отчёта.
+
+seeds:
+  dataset:
+    main: [1]
+  training: [1]
+
+data:
+  block_name: png_classification_cohort
+  image_format: png
+  datasets:
+    main:
+      dataset: d110_s120_PA_acquisition_parameters_detection
+      task: domain-detection
+      dataset_version: v1.0.0

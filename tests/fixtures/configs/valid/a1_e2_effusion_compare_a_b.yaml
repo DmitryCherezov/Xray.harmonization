@@ -1,0 +1,25 @@
+name: a1_e2_effusion_compare_a_b
+description: >
+  Статья 1, эксперимент 2. Плевральный выпот: качество диагностики внутри
+  домена — модель, обученная на A (D110), на test A против модели, обученной
+  на B (S120), на test B. Разные снимки и пациенты, сравнение непарное.
+
+report:
+  block_name: png_binary_classification
+  type: comparison
+  experiments: {x: a1_e2_effusion_a, y: a1_e2_effusion_b}
+  groups:
+    x_val:  {experiment: x, data: A, parts: [validation], where: {}}
+    y_val:  {experiment: y, data: B, parts: [validation], where: {}}
+    x_test: {experiment: x, data: A, parts: [test], where: {}}
+    y_test: {experiment: y, data: B, parts: [test], where: {}}
+  threshold: {rule: youden, chosen_on: {x: x_val, y: y_val}}
+  ci: {n_resamples: 2000, level: 0.95}
+  sections:
+    - name: passport
+    - name: comparisons
+      correction: holm
+      effect_size: cliffs_delta
+      items:
+        - {a: x_test, b: y_test, metric: auc, test: mann_whitney}
+        - {a: x_test, b: y_test, metric: balanced_accuracy, test: mann_whitney}

@@ -21,7 +21,8 @@ dependencies = [
     "torch (>=2.11.0,<3.0.0)",
     "torchvision (>=0.26.0,<0.27.0)",
     "lightning (>=2.6.5,<3.0.0)",
-    "tensorboard (>=2.21.0,<3.0.0)"
+    "tensorboard (>=2.21.0,<3.0.0)",
+    "pyyaml (>=6.0.4,<7.0.0)"
 ]
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
@@ -41,5 +42,10 @@ torch = {source = "pytorch"}
 torchvision = {source = "pytorch"}
 [dependency-groups]
 dev = [
-    "dvc (>=3.67.1,<4.0.0)"
+    "dvc (>=3.67.1,<4.0.0)",
+    "pytest (>=9.2.0,<10.0.0)"
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

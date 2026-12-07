@@ -1,0 +1,87 @@
+# expect: пустое значение YAML
+# expect: блок training, batch_size
+# expect: структурная проверка 2
+name: a1_e1_pean_tiny
+description: >
+  Статья 1, эксперимент 1. Определяется ли домен съёмки (DIRECT 110 kVp
+  или SCINTILLATOR 120 kVp) по PNG-снимку здоровых пациентов в проекции PA.
+
+seeds:
+  dataset:
+    main: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  training: [42]
+
+data:
+  block_name: png_classification_cohort
+  image_format: png
+  datasets:
+    main:
+      dataset: d110_s120_PA_acquisition_parameters_detection
+      task: domain-detection
+      dataset_version: v1.0.0
+
+harmonization:
+  block_name: no_harmonization
+  method: none
+
+training:
+  block_name: png_pean_binary_classification
+  train_on:    [{data: main, parts: [training]}]
+  validate_on: [{data: main, parts: [validation]}]
+  model:
+    name: pean_tiny
+    weights: scratch
+    in_channels: 3
+    aggregation: gap
+    evidence_threshold: 0.5
+  batch_size:
+  balance_classes: true
+  augmentation: []
+  input_normalization: none
+  optimizer:
+    name: adam
+    learning_rate: 0.001
+    weight_decay: 0.0
+  scheduler:
+    name: reduce_on_plateau
+    factor: 0.5
+    patience: 5
+    min_lr: 1.0e-6
+  loss:
+    pos_weight: none
+  max_epochs: 1000
+  stopping:
+    monitor: val_loss
+    patience: 25
+
+performance:
+  block_name: logits
+
+report:
+  block_name: png_binary_classification
+  type: experiment
+  groups:
+    validation:  {data: main, parts: [validation], where: {}}
+    test:        {data: main, parts: [test], where: {}}
+    test_female: {data: main, parts: [test], where: {sex: F}}
+    test_male:   {data: main, parts: [test], where: {sex: M}}
+  threshold: {rule: youden, chosen_on: validation}
+  ci: {n_resamples: 2000, level: 0.95}
+  sections:
+    - name: passport
+    - name: overall
+      groups: [test]
+      metrics: [auc, pr_auc, sensitivity, specificity, balanced_accuracy, f1, mcc]
+      plots: [roc, pr_curve, confusion_matrix, logit_histogram]
+    - name: subgroups
+      groups: [test]
+      by: [[sex], [age_group]]
+      age_groups: [[18, 39], [40, 59], [60, 79], [80, 91]]
+      min_group_size: 30
+      metrics: [auc, sensitivity, specificity, balanced_accuracy]
+      plots: [forest]
+    - name: comparisons
+      correction: none
+      effect_size: rank_biserial_paired
+      items:
+        - {a: test_female, b: test_male, metric: auc, test: wilcoxon}

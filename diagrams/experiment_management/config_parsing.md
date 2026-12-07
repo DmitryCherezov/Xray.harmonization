@@ -341,7 +341,10 @@ classDiagram
         +weight_decay: float
     }
     class SchedulerConfig {
-        +gamma: float
+        +name: str
+        +factor: float | None
+        +patience: int | None
+        +min_lr: float | None
     }
     class LossConfig {
         +pos_weight: float | None
@@ -513,6 +516,7 @@ classDiagram
 | `ModelConfig.top_k` | `int \| None` | не пишется, если `aggregation` не `topk` |
 | `OptimizerConfig.momentum` | `float \| None` | не пишется, если `name` не `sgd` |
 | `StoppingConfig.patience` | `int \| None` | не пишется при `monitor: none` |
+| `SchedulerConfig.factor`, `patience`, `min_lr` | `float \| None`, `int \| None`, `float \| None` | не пишутся при `name: none` |
 | `InputNormalization.mean`, `std` | `list[float] \| None`; в объекте `None` только при `kind = "none"` | пишутся, только когда нормализация задана числами |
 | `LogitsPerformanceConfig.model` | `ModelSource \| None` | не пишется, если есть блок обучения |
 | `ThresholdConfig.value` | `float \| None` | не пишется, если `rule` не `fixed` |
@@ -697,8 +701,8 @@ sequenceDiagram
 Структурные проверки, полный список:
 1. Верхний уровень: `name` и `description` обязательны, лишних ключей нет. `name` состоит из `[a-z0-9_]+` и не длиннее 64 символов (G-4). `seeds` пишется тогда и только тогда, когда в файле есть секция `data` (вопрос 7, G-3). В `seeds` ровно два ключа, `dataset` и `training`. `seeds.training` является непустым списком целых чисел без повторов. `seeds.dataset` является непустым словарём «короткое имя выборки → непустой список целых чисел»; все списки одной длины; повтор сида внутри списка допустим, два номера с одинаковым набором сидов всех выборок недопустимы. Каждый ключ `seeds.dataset` состоит только из латинских букв и цифр (`[A-Za-z0-9]+`), потому что короткие имена входят в имя папки запуска; два ключа не могут отличаться только регистром. Выполняет `ConfigParser._check_top_level`.
 2. В каждой секции блока: все параметры варианта на месте, лишних ключей нет, пустое значение YAML отвергается.
-3. Значения допустимы (таблицы параметров блоков). В том числе: `image_format` в варианте `png_classification_cohort` только `png`; значение `race` в `by` и `where` пока недопустимо; в `fit_on` блока гармонизации только часть `training`, у методов по одному снимку `fit_on: []`; ключи `data.datasets` не отличаются друг от друга только регистром; имя эксперимента в `performance.model` (при `kind: experiment`) и в значениях `report.experiments` проходит правило имени эксперимента; каждая пара `age_groups` состоит из двух целых чисел `0 ≤ a ≤ b`, одинаковых пар нет.
-4. Условные параметры проверяются в обе стороны: если параметр относится к выбранному варианту, он обязателен, если не относится, писать его нельзя. `top_k` пишется тогда и только тогда, когда `aggregation: topk`; `momentum` — когда `optimizer.name: sgd`; `patience` — когда `stopping.monitor` не `none`; `threshold.value` — когда `rule: fixed`; `threshold.chosen_on` — когда `rule: youden`; `ci` — когда есть раздел `overall`, `subgroups` или `comparisons` (`threshold` пишется всегда); `age_groups` — когда в `by` есть `age_group`; `mean` и `std` — когда нормализация задана числами.
+3. Значения допустимы (таблицы параметров блоков). В том числе: `scheduler.name: reduce_on_plateau` допустим только при `stopping.monitor` не `none`, `scheduler.patience` меньше `stopping.patience`, `scheduler.min_lr` меньше `optimizer.learning_rate`; `image_format` в варианте `png_classification_cohort` только `png`; значение `race` в `by` и `where` пока недопустимо; в `fit_on` блока гармонизации только часть `training`, у методов по одному снимку `fit_on: []`; ключи `data.datasets` не отличаются друг от друга только регистром; имя эксперимента в `performance.model` (при `kind: experiment`) и в значениях `report.experiments` проходит правило имени эксперимента; каждая пара `age_groups` состоит из двух целых чисел `0 ≤ a ≤ b`, одинаковых пар нет.
+4. Условные параметры проверяются в обе стороны: если параметр относится к выбранному варианту, он обязателен, если не относится, писать его нельзя. `top_k` пишется тогда и только тогда, когда `aggregation: topk`; `momentum` — когда `optimizer.name: sgd`; `patience` — когда `stopping.monitor` не `none`; `scheduler.factor`, `scheduler.patience` и `scheduler.min_lr` — когда `scheduler.name: reduce_on_plateau`; `threshold.value` — когда `rule: fixed`; `threshold.chosen_on` — когда `rule: youden`; `ci` — когда есть раздел `overall`, `subgroups` или `comparisons` (`threshold` пишется всегда); `age_groups` — когда в `by` есть `age_group`; `mean` и `std` — когда нормализация задана числами.
 5. Поля отчёта по ссылке: если в конфиге нет блока данных, список `experiments` и поле `experiment` у каждой группы обязательны, а `threshold.chosen_on` задаётся словарём; если блок данных есть, `experiments` и `experiment` писать нельзя, а `chosen_on` является одним тегом.
 6. `ComparisonItem.test` и `effect_size` берутся из набора, допустимого для вида отчёта (см. «Допустимые значения `ComparisonItem.test`»); тесты `delong_unpaired` и `delong_paired` допустимы только при `metric: auc`.
 7. Непустые списки: `seeds.dataset`, `seeds.training` (если `seeds` пишется), `data.datasets`, `train_on`, `metrics`, `sections`, `items`. Пустыми могут быть `validate_on`, `augmentation`, `plots`; условие `where` может быть `{}`.
@@ -802,7 +806,10 @@ training:
     learning_rate: 0.001
     weight_decay: 0.0
   scheduler:
-    gamma: 0.99
+    name: reduce_on_plateau
+    factor: 0.5
+    patience: 5
+    min_lr: 1.0e-6
   loss:
     pos_weight: none
   max_epochs: 1000

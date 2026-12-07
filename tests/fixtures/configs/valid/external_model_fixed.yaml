@@ -1,0 +1,32 @@
+# Внешняя модель: допустим только порог, заданный числом.
+name: external_model_fixed
+description: Проверка внешней модели на выборке A.
+
+seeds:
+  dataset:
+    A: [1]
+  training: [1]
+
+data:
+  block_name: png_classification_cohort
+  image_format: png
+  datasets:
+    A: {dataset: d110_pleural_effusion, task: pleural-effusion, dataset_version: v1.0.0}
+
+performance:
+  block_name: logits
+  model: {kind: external, name: chexpert_densenet}
+
+report:
+  block_name: png_binary_classification
+  type: single_run
+  groups:
+    test: {data: A, parts: [test], where: {}}
+  threshold: {rule: fixed, value: 0.5}
+  ci: {n_resamples: 1000, level: 0.9}
+  sections:
+    - name: passport
+    - name: overall
+      groups: [test]
+      metrics: [auc, sensitivity, specificity]
+      plots: [roc]

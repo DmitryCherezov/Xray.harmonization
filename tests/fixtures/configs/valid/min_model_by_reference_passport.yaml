@@ -1,0 +1,26 @@
+# Модель из другого эксперимента, отчёт single_run только из паспорта, порог задан числом.
+name: min_model_by_reference_passport
+description: Модель по ссылке на эксперимент, отчёт из одного паспорта.
+
+seeds:
+  dataset:
+    A: [1, 2]
+  training: [42]
+
+data:
+  block_name: png_classification_cohort
+  image_format: png
+  datasets:
+    A: {dataset: d110_pleural_effusion, task: pleural-effusion, dataset_version: v1.0.0}
+
+performance:
+  block_name: logits
+  model: {kind: experiment, name: a1_e2_effusion_a}
+
+report:
+  block_name: png_binary_classification
+  type: single_run
+  groups: {}
+  threshold: {rule: fixed, value: 0.5}
+  sections:
+    - name: passport

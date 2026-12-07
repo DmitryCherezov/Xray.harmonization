@@ -1,0 +1,92 @@
+# expect: межблочная проверка 9
+# expect: B, Bqm
+# Две выборки и копия B (Bqm) с одинаковыми сидами; все необязательные ветки блока обучения:
+# topk, sgd, нормализация числами, аугментации, без планировщика, без проверочных данных.
+name: rich_copies_single_run
+description: Обучение на A, проверка на A, B и копии Bqm; отчёт по каждому запуску.
+
+seeds:
+  dataset:
+    A: [3, 5, 1234]
+    B: [7, 7, 7]
+    Bqm: [7, 8, 7]
+  training: [42, 7]
+
+data:
+  block_name: png_classification_cohort
+  image_format: png
+  datasets:
+    A: {dataset: d110_pleural_effusion, task: pleural-effusion, dataset_version: v1.0.0}
+    B: {dataset: s120_pleural_effusion, task: pleural-effusion, dataset_version: v1.0.0}
+    Bqm: {dataset: s120_pleural_effusion, task: pleural-effusion, dataset_version: v1.0.0}
+
+harmonization:
+  block_name: no_harmonization
+  method: none
+
+training:
+  block_name: png_pean_binary_classification
+  train_on: [{data: A, parts: [training]}]
+  validate_on: []
+  model:
+    name: pean_resnet18
+    weights: imagenet
+    in_channels: 3
+    aggregation: topk
+    top_k: 16
+    evidence_threshold: 0.5
+  batch_size: 8
+  balance_classes: false
+  augmentation:
+    - {name: rotate90, angles: [0, 90, 180, 270]}
+    - {name: flip, direction: horizontal, probability: 0.5}
+  input_normalization:
+    mean: [0.5, 0.5, 0.5]
+    std: [0.25, 0.25, 0.25]
+  optimizer:
+    name: sgd
+    learning_rate: 0.01
+    momentum: 0.9
+    weight_decay: 1.0e-4
+  scheduler:
+    name: none
+  loss:
+    pos_weight: 2.0
+  max_epochs: 50
+  stopping:
+    monitor: none
+
+performance:
+  block_name: logits
+
+report:
+  block_name: png_binary_classification
+  type: single_run
+  groups:
+    a_val:        {data: A, parts: [validation], where: {}}
+    a_test:       {data: A, parts: [test], where: {}}
+    b_all:        {data: B, parts: [training, validation, test], where: {}}
+    bqm_all:      {data: Bqm, parts: [training, validation, test], where: {}}
+    b_all_female: {data: B, parts: [training, validation, test], where: {sex: F}}
+    b_all_white:  {data: B, parts: [training, validation, test], where: {race: White}}
+  threshold: {rule: youden, chosen_on: a_val}
+  ci: {n_resamples: 2000, level: 0.95}
+  sections:
+    - name: passport
+    - name: overall
+      groups: [a_test, b_all, bqm_all]
+      metrics: [auc, balanced_accuracy]
+      plots: []
+    - name: subgroups
+      groups: [b_all]
+      by: [[sex], [race], [sex, race]]
+      min_group_size: 30
+      metrics: [auc]
+      plots: [forest]
+    - name: comparisons
+      correction: holm
+      effect_size: none
+      items:
+        - {a: b_all, b: bqm_all, metric: auc, test: delong_paired}
+        - {a: a_test, b: b_all, metric: balanced_accuracy, test: bootstrap_unpaired}
+        - {a: b_all_female, b: b_all_white, metric: sensitivity, test: bootstrap_unpaired}
