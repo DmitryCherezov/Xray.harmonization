@@ -10,12 +10,10 @@ from ..checks import (
     INVALID,
     S3,
     Reader,
-    check_case_collisions,
-    check_short_name,
     is_null,
     p_choice,
     p_list,
-    p_mapping,
+    p_short_name_mapping,
     p_str,
 )
 from ..errors import Collector
@@ -96,10 +94,7 @@ NAME = "png_classification_cohort"
 
 
 def _datasets(ck: Collector, value: Any, place: str) -> Any:
-    result = p_mapping(DatasetRef.read, nonempty=True, key_check=check_short_name)(ck, value, place)
-    if isinstance(value, dict) and not check_case_collisions(ck, value.keys(), place):
-        return INVALID
-    return result
+    return p_short_name_mapping(DatasetRef.read, nonempty=True)(ck, value, place)
 
 
 @data_blocks.register(NAME)

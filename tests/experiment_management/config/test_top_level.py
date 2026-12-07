@@ -127,3 +127,26 @@ def test_structural_7_seeds_training_not_empty(e1, expect_error):
 def test_structural_7_seed_list_not_empty(e1, expect_error):
     e1["seeds"]["dataset"]["main"] = []
     expect_error(e1, "seeds.dataset.main", "не может быть пустым", S(7))
+
+
+@pytest.mark.parametrize("name", ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"])
+def test_structural_1_name_not_windows_reserved(e1, expect_error, name):
+    e1["name"] = name
+    expect_error(e1, "верхний уровень, name", "зарезервировано Windows", S(1))
+
+
+@pytest.mark.parametrize("name", ["con1", "console", "com10", "a_con"])
+def test_structural_1_name_close_to_reserved_allowed(e1, parse, name):
+    e1["name"] = name
+    assert parse(e1).name == name
+
+
+def test_file_not_utf8_gives_config_error(tmp_path):
+    from experiment_management.config import ConfigError, ConfigParser
+
+    path = tmp_path / "config.yaml"
+    path.write_bytes("name: a1\ndescription: Описание\n".encode("cp1251"))
+    with pytest.raises(ConfigError) as info:
+        ConfigParser().parse(path)
+    assert len(info.value.violations) == 1
+    assert "UTF-8" in str(info.value)

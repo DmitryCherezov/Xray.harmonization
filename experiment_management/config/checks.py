@@ -9,13 +9,17 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from .allowed_values import (
     EXPERIMENT_NAME_MAX_LENGTH,
     EXPERIMENT_NAME_PATTERN,
+    EXTERNAL_MODEL_NAME_MAX_LENGTH,
+    EXTERNAL_MODEL_NAME_PATTERN,
     SHORT_NAME_PATTERN,
+    WINDOWS_RESERVED_NAMES,
 )
 from .errors import Collector, structural
 
@@ -176,6 +180,9 @@ def p_float(
             ck.add(place, f"ожидалось число, получено: {describe(value)}", check)
             return INVALID
         number = float(value)
+        if not math.isfinite(number):
+            ck.add(place, f"значение {value} недопустимо: должно быть конечным числом", check)
+            return INVALID
         bounds = []
         if gt is not None and not number > gt:
             bounds.append(f"больше {gt}")
@@ -185,8 +192,8 @@ def p_float(
             bounds.append(f"меньше {lt}")
         if le is not None and not number <= le:
             bounds.append(f"не больше {le}")
-        if bounds or number != number:
-            ck.add(place, f"значение {value} вне допустимого диапазона: должно быть {', '.join(bounds) or 'числом'}", check)
+        if bounds:
+            ck.add(place, f"значение {value} вне допустимого диапазона: должно быть {', '.join(bounds)}", check)
             return INVALID
         return number
 
@@ -194,7 +201,8 @@ def p_float(
 
 
 def p_experiment_name(check: str = S3) -> Parse:
-    """Правило имени эксперимента: ``[a-z0-9_]+``, не длиннее 64 символов."""
+    """Правило имени эксперимента: ``[a-z0-9_]+``, не длиннее 64 символов,
+    не зарезервированное имя Windows (имя становится папкой ``results/<name>/``)."""
 
     def parse(ck: Collector, value: Any, place: str) -> Any:
         if is_null(ck, value, place):
@@ -207,10 +215,68 @@ def p_experiment_name(check: str = S3) -> Parse:
             problems.append("допустимы только строчные латинские буквы, цифры и _ ([a-z0-9_]+)")
         if len(value) > EXPERIMENT_NAME_MAX_LENGTH:
             problems.append(f"длина {len(value)} больше {EXPERIMENT_NAME_MAX_LENGTH} символов")
+        if value in WINDOWS_RESERVED_NAMES:
+            problems.append("имя зарезервировано Windows, папку с таким именем создать нельзя")
         if problems:
             ck.add(place, f"имя эксперимента '{value}' не проходит правило: {'; '.join(problems)}", check)
             return INVALID
         return value
+
+    return parse
+
+
+def p_external_model_name(check: str = S3) -> Parse:
+    """Имя внешней модели — имя файла внутри папки весов, а не путь.
+
+    Латинские буквы, цифры, ``_``, ``-``, ``.``; первый символ — буква или цифра,
+    последний — не точка; не длиннее 64 символов; не зарезервированное имя Windows.
+    """
+
+    def parse(ck: Collector, value: Any, place: str) -> Any:
+        if is_null(ck, value, place):
+            return INVALID
+        if not isinstance(value, str):
+            ck.add(place, f"имя внешней модели должно быть строкой, получено: {describe(value)}", check)
+            return INVALID
+        problems = []
+        if not EXTERNAL_MODEL_NAME_PATTERN.fullmatch(value):
+            problems.append(
+                "допустимы латинские буквы, цифры, _, - и точка, первый символ — буква или цифра, "
+                "последний — не точка; разделители путей и .. недопустимы"
+            )
+        if len(value) > EXTERNAL_MODEL_NAME_MAX_LENGTH:
+            problems.append(f"длина {len(value)} больше {EXTERNAL_MODEL_NAME_MAX_LENGTH} символов")
+        if value.split(".", 1)[0].lower() in WINDOWS_RESERVED_NAMES:
+            problems.append("имя зарезервировано Windows, файл с таким именем создать нельзя")
+        if problems:
+            ck.add(place, f"имя внешней модели '{value}' не проходит правило: {'; '.join(problems)}", check)
+            return INVALID
+        return value
+
+    return parse
+
+
+def p_short_name_mapping(
+    value_parse: Parse,
+    *,
+    nonempty: bool,
+    empty_check: str = S7,
+    check: str = S3,
+) -> Parse:
+    """Словарь «короткое имя → значение»: шаблон ``[A-Za-z0-9]+`` и ключи, различные без учёта регистра."""
+    mapping = p_mapping(
+        value_parse,
+        nonempty=nonempty,
+        key_check=lambda ck, key, place: check_short_name(ck, key, place, check),
+        empty_check=empty_check,
+        check=check,
+    )
+
+    def parse(ck: Collector, value: Any, place: str) -> Any:
+        result = mapping(ck, value, place)
+        if isinstance(value, dict) and not check_case_collisions(ck, value.keys(), place, check):
+            return INVALID
+        return result
 
     return parse
 

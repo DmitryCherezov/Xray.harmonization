@@ -16,6 +16,9 @@ from .conftest import INVALID, VALID, S
 
 VALID_FILES = sorted(VALID.glob("*.yaml"))
 INVALID_FILES = sorted(INVALID.glob("*.yaml"))
+# Пустая параметризация пропустила бы тесты молча, поэтому файлы обязаны быть.
+assert VALID_FILES, f"нет файлов *.yaml в {VALID}"
+assert INVALID_FILES, f"нет файлов *.yaml в {INVALID}"
 
 
 @pytest.mark.parametrize("path", VALID_FILES, ids=lambda p: p.stem)

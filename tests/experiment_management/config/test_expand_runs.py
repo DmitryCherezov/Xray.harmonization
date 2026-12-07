@@ -103,7 +103,7 @@ def test_run_config_to_dict_one_seed_set(rich, parse):
     saved = config.expand_runs()[4].to_dict()
     assert list(saved) == ["name", "description", "seeds", "data", "harmonization", "training", "performance", "report"]
     assert saved["name"] == "rich_copies_single_run"
-    assert saved["seeds"] == {"dataset": {"A": 1234, "B": 7, "Bqm": 7}, "training": 42}
+    assert saved["seeds"] == {"dataset": {"A": [1234], "B": [7], "Bqm": [7]}, "training": [42]}
     experiment = config.to_dict()
     for block in ("data", "harmonization", "training", "performance", "report"):
         assert saved[block] == experiment[block]
@@ -114,3 +114,13 @@ def test_run_config_to_dict_has_only_names(rich, parse):
 
     text = yaml.safe_dump(parse(rich).expand_runs()[0].to_dict(), allow_unicode=True)
     assert "/" not in text and "\\" not in text
+
+
+@pytest.mark.parametrize("fixture", ["e1", "rich", "ext"])
+def test_run_config_to_dict_parse_equal(request, parse, fixture):
+    """Сохранённый конфиг запуска читается парсером обратно и даёт тот же запуск."""
+    config = parse(request.getfixturevalue(fixture))
+    for run in config.expand_runs():
+        again = parse(run.to_dict())
+        assert again.to_dict() == run.to_dict()
+        assert again.expand_runs() == [run]

@@ -61,11 +61,20 @@ class RunConfig:
         return f"dataset_{datasets}_training_{_seed_text(self.training_seed)}"
 
     def to_dict(self) -> dict:
-        """Сохраняемый конфиг запуска: только имена, один набор сидов."""
+        """Сохраняемый конфиг запуска: только имена, один набор сидов.
+
+        Это обычный конфиг эксперимента с одним запуском: ``ConfigParser`` читает его
+        обратно, и ``expand_runs()`` даёт ровно этот запуск.
+        """
         return {
             "name": self.experiment_name,
             "description": self.description,
-            "seeds": {"dataset": dict(self.dataset_seeds), "training": self.training_seed},
+            # Списки из одного сида: тот же формат, что у ``seeds`` конфига эксперимента,
+            # чтобы сохранённый конфиг запуска читался ``ConfigParser`` обратно.
+            "seeds": {
+                "dataset": {name: [seed] for name, seed in self.dataset_seeds.items()},
+                "training": [self.training_seed],
+            },
             **_blocks_to_dict(self),
         }
 
@@ -364,6 +373,17 @@ class _Checks:
                 "report.experiments",
                 f"в отчёте comparison должно быть два эксперимента или больше, указано: {count}",
             )
+        by_name: dict[str, list[str]] = {}
+        for key, name in experiments.items():
+            by_name.setdefault(name, []).append(key)
+        for name, keys in by_name.items():
+            if len(keys) > 1:
+                self.add(
+                    7,
+                    "report.experiments",
+                    f"эксперимент {name} указан несколько раз ({', '.join(keys)}): "
+                    "эксперименты в experiments должны быть разными",
+                )
         for key, name in experiments.items():
             if name == self.c.name:
                 self.add(

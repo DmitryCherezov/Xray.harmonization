@@ -49,6 +49,13 @@ class ConfigParser:
         except OSError as error:
             ck.add("", f"файл конфига не прочитан: {error}")
             return INVALID
+        except UnicodeError as error:
+            ck.add(
+                "",
+                f"файл конфига не прочитан: кодировка не UTF-8 ({error}); "
+                "сохраните файл в кодировке UTF-8",
+            )
+            return INVALID
         try:
             data, violations = load_yaml(text)
         except yaml.YAMLError as error:

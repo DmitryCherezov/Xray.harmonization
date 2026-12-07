@@ -93,3 +93,14 @@ def test_from_dict_collects_all_errors(e1):
     with pytest.raises(ConfigError) as info:
         PngClassificationCohortDataConfig.from_dict(section)
     assert len(info.value.violations) == 2
+
+
+@pytest.mark.parametrize("parts", [[], ["all"], "training", [["training"]]])
+def test_data_selection_read_returns_invalid(parts):
+    from experiment_management.config.blocks.data import DataSelection
+    from experiment_management.config.checks import INVALID
+    from experiment_management.config.errors import Collector
+
+    ck = Collector()
+    assert DataSelection.read(ck, {"data": "A", "parts": parts}, "sel") is INVALID
+    assert len(ck.violations) == 1

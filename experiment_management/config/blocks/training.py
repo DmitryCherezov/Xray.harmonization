@@ -119,7 +119,9 @@ class InputNormalization:
                 S3,
             )
             return INVALID
-        reader = Reader(ck, value, place)
+        reader = Reader.open(ck, value, place)
+        if reader is None:
+            return INVALID
         rule = "когда нормализация задана числами"
         fields = build(
             {

@@ -2,7 +2,8 @@
 
 Решения после дизайна:
 - части выборки только ``training``, ``validation``, ``test`` (части ``all`` нет);
-- раса разрешена в ``subgroups.by`` и в ``where``; ``age_group`` в ``where`` не допускается.
+- раса разрешена в ``subgroups.by`` и в ``where``; категории ``White``, ``Black``, ``Asian``;
+  в ``where`` ещё ``any`` (раса не проверяется); ``age_group`` в ``where`` не допускается.
 """
 
 from __future__ import annotations
@@ -12,6 +13,16 @@ import re
 EXPERIMENT_NAME_PATTERN = re.compile(r"[a-z0-9_]+")
 EXPERIMENT_NAME_MAX_LENGTH = 64
 SHORT_NAME_PATTERN = re.compile(r"[A-Za-z0-9]+")
+# Имена, под которыми на Windows нельзя создать файл или папку (и с любым расширением).
+WINDOWS_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
+)
+# Имя внешней модели становится именем файла внутри папки весов: без разделителей
+# путей, без ``..``, без точки в начале и в конце.
+EXTERNAL_MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?")
+EXTERNAL_MODEL_NAME_MAX_LENGTH = 64
 
 # Блок данных
 PNG_IMAGE_FORMATS = ("png",)
@@ -52,8 +63,12 @@ OVERALL_PLOTS = ("roc", "pr_curve", "confusion_matrix", "logit_histogram")
 SUBGROUP_PLOTS = ("forest",)
 SUBGROUP_FEATURES = ("sex", "age_group", "race")
 SEX_VALUES = ("F", "M")
-# Категории расы после укрупнения; сверяются с таблицей укрупнения в коде отчёта.
-RACE_CATEGORIES = ("White", "Black", "Asian", "Hispanic", "Other", "Unknown")
-WHERE_VALUES: dict[str, tuple[str, ...]] = {"sex": SEX_VALUES, "race": RACE_CATEGORIES}
+# Категории расы (решено 2026-12-07). Сопоставление подробных значений из базы с этими
+# категориями делает код чтения расы. Пациенты вне трёх категорий в подгруппы по расе
+# и в условие с конкретной расой не попадают.
+RACE_CATEGORIES = ("White", "Black", "Asian")
+# ``any`` в ``where``: раса не проверяется, берутся все пациенты.
+RACE_ANY = "any"
+WHERE_VALUES: dict[str, tuple[str, ...]] = {"sex": SEX_VALUES, "race": RACE_CATEGORIES + (RACE_ANY,)}
 CORRECTIONS = ("none", "holm", "bonferroni")
 INTERVAL_SECTIONS = ("overall", "subgroups", "comparisons")

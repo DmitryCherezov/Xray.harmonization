@@ -263,3 +263,34 @@ def test_structural_7_validate_on_and_augmentation_may_be_empty(rich, parse):
     assert training.validate_on == []
     rich["training"]["augmentation"] = []
     assert parse(rich).training.augmentation == []
+
+
+# --- ревью 2026-12-07: бесконечности и ключи нормализации ---------------------
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("optimizer", "learning_rate"),
+        ("optimizer", "weight_decay"),
+        ("optimizer", "momentum"),
+        ("model", "evidence_threshold"),
+        ("loss", "pos_weight"),
+    ],
+)
+def test_structural_3_float_must_be_finite(rich, expect_error, path, value):
+    rich["training"][path[0]][path[1]] = value
+    expect_error(rich, f"{T}, {'.'.join(path)}", S(3))
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+@pytest.mark.parametrize("key", ["mean", "std"])
+def test_structural_3_custom_normalization_finite(rich, expect_error, key, value):
+    rich["training"]["input_normalization"][key][1] = value
+    expect_error(rich, f"{T}, input_normalization.{key}[1]", S(3))
+
+
+def test_structural_2_normalization_non_string_key(rich, expect_error):
+    rich["training"]["input_normalization"][1] = "x"
+    expect_error(rich, f"{T}, input_normalization.1", "ключ должен быть строкой", S(2))

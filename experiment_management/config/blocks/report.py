@@ -20,7 +20,6 @@ from ..checks import (
     INVALID,
     S3,
     Reader,
-    check_short_name,
     describe,
     fmt_choices,
     index,
@@ -32,6 +31,7 @@ from ..checks import (
     p_int,
     p_list,
     p_mapping,
+    p_short_name_mapping,
     p_str,
     p_str_list,
 )
@@ -465,6 +465,23 @@ def _raw_section_names(value: Any) -> list[str] | None:
     return [item["name"] for item in value if isinstance(item, dict) and isinstance(item.get("name"), str)]
 
 
+def _known_section_names(value: Any) -> list[str] | None:
+    """Имена разделов, если каждый элемент — словарь с известным именем раздела; иначе ``None``.
+
+    По этим именам решается, нужен ли ``ci``. При сломанном списке разделов
+    нарушение уже записано в ``sections``, и ``ci`` не требуется и не запрещается.
+    """
+    if not isinstance(value, list):
+        return None
+    names = []
+    for item in value:
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or name not in report_sections:
+            return None
+        names.append(name)
+    return names
+
+
 def _sections(context: SectionContext):
     def parse(ck: Collector, value: Any, place: str) -> Any:
         if is_null(ck, value, place):
@@ -538,8 +555,8 @@ class PngBinaryClassificationReportConfig(ReportConfig):
         def threshold(c: Collector, value: Any, place: str) -> Any:
             return ThresholdConfig.read(c, value, place, by_reference)
 
-        experiments = p_mapping(p_experiment_name(), nonempty=False, key_check=check_short_name)
-        names = _raw_section_names(reader.raw("sections"))
+        experiments = p_short_name_mapping(p_experiment_name(), nonempty=False)
+        names = _known_section_names(reader.raw("sections"))
         ci_needed = None if names is None else any(name in INTERVAL_SECTIONS for name in names)
         return build(
             {

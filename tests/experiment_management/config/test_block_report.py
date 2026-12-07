@@ -87,16 +87,16 @@ def test_structural_3_race_allowed_in_by_and_where(rich, parse):
     assert report.groups["b_all_white"].where == {"race": "White"}
 
 
-@pytest.mark.parametrize("race", ["White", "Black", "Asian", "Hispanic", "Other", "Unknown"])
+@pytest.mark.parametrize("race", ["White", "Black", "Asian", "any"])
 def test_structural_3_race_categories(rich, parse, race):
     rich["report"]["groups"]["b_all_white"]["where"] = {"race": race}
     assert parse(rich).report.groups["b_all_white"].where["race"] == race
 
 
-@pytest.mark.parametrize("race", ["white", "WHITE", "Native"])
+@pytest.mark.parametrize("race", ["white", "WHITE", "Native", "Hispanic", "Other", "Unknown", "ANY"])
 def test_structural_3_race_value_exact(rich, expect_error, race):
     rich["report"]["groups"]["b_all_white"]["where"] = {"race": race}
-    expect_error(rich, f"{R}, groups.b_all_white.where.race", "White, Black, Asian, Hispanic, Other, Unknown", S(3))
+    expect_error(rich, f"{R}, groups.b_all_white.where.race", "допустимы: White, Black, Asian, any", S(3))
 
 
 @pytest.mark.parametrize("sex", ["female", "f", "X"])
@@ -358,3 +358,23 @@ def test_structural_8_passport_required(e1, expect_error):
 def test_structural_8_passport_exactly_once(e1, expect_error):
     e1["report"]["sections"].append({"name": "passport"})
     expect_error(e1, f"{R}, sections", "найдено: 2", S(8))
+
+
+# --- ревью 2026-12-07 ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", [5, "overall", {"title": "x"}, {"name": 7}])
+def test_broken_sections_give_no_false_ci_error(e1, expect_error, bad):
+    e1["report"]["sections"] = [section(e1, "passport"), bad]
+    error = expect_error(e1, f"{R}, sections[1]")
+    assert "ci" not in {v.place.rsplit(".", 1)[-1] for v in error.violations}
+
+
+def test_unknown_section_name_gives_no_false_ci_error(e1, expect_error):
+    e1["report"]["sections"] = [section(e1, "passport"), {"name": "overal"}]
+    expect_error(e1, f"{R}, sections[1].name", S(3))
+
+
+def test_structural_3_report_experiments_keys_differ_only_by_case(cmp, expect_error):
+    cmp["report"]["experiments"]["X"] = "a1_e2_effusion_c"
+    expect_error(cmp, f"{R}, experiments", "отличаются только регистром: x, X", S(3))

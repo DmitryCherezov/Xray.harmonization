@@ -299,3 +299,8 @@ def test_cross_block_checks_skipped_when_structural_errors(e1, expect_error):
     e1["data"]["image_format"] = "dicom"  # структурная 3
     error = expect_error(e1, "структурная проверка 3")
     assert all("межблочная" not in str(v) for v in error.violations)
+
+
+def test_cross_block_7_comparison_experiments_differ(cmp, expect_error):
+    cmp["report"]["experiments"]["y"] = cmp["report"]["experiments"]["x"]
+    expect_error(cmp, "блок report, experiments", "a1_e2_effusion_a", "x, y", X(7))

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from ..allowed_values import MODEL_SOURCE_KINDS
-from ..checks import INVALID, Reader, p_choice, p_experiment_name, p_str
+from ..checks import INVALID, Reader, p_choice, p_experiment_name, p_external_model_name
 from ..errors import Collector
 from ..registry import performance_blocks
 from .base import BlockContext, PerformanceConfig, build
@@ -25,7 +25,7 @@ class ModelSource:
         if reader is None:
             return INVALID
         kind = reader.req("kind", p_choice(MODEL_SOURCE_KINDS))
-        name_parse = p_experiment_name() if kind == "experiment" else p_str()
+        name_parse = p_experiment_name() if kind == "experiment" else p_external_model_name()
         name = reader.req("name", name_parse)
         reader.finish()
         fields = build({"kind": kind, "name": name})

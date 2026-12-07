@@ -54,3 +54,12 @@ def test_external_model_name_is_free_text(ext, parse):
 def test_structural_3_unknown_performance_block_name(e1, expect_error):
     e1["performance"]["block_name"] = "probabilities"
     expect_error(e1, "блок performance: имя probabilities не найдено, есть: logits", S(3))
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["../../evil", "..", "sub/model", "sub\\model", "/abs/model", "C:\\weights\\model", "C:model", "a b", ".hidden"],
+)
+def test_structural_3_external_model_name_is_safe(ext, expect_error, name):
+    ext["performance"]["model"]["name"] = name
+    expect_error(ext, f"{P}, model.name", "имя внешней модели", S(3))
