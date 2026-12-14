@@ -6,8 +6,11 @@
 #       "datasets": r"E:\000.datasets",
 #       "database": r"E:\003.DataBase",
 #       "cohorts":  r"E:\004.cohorts",
+#       "results":  r"E:\005.results",      # experiment results (MachineFolders)
+#       "pretrained": r"E:\006.pretrained", # optional: pretrained / external models
 #   }
 #   settings = DataSetsSettings.build("default", roots=ROOTS)
+#   machine = MachineFolders.build("default", roots=ROOTS)
 #
 # Path entry format:  {root: <root name>, path: <path relative to root>}
 # Use '/' as separator, it works on Windows and Linux.
@@ -27,6 +30,10 @@ MIMIC_CXR_JPG_root: {root: datasets, path: MIMIC-CXR-JPG.v2.1}
 DB_root: {root: database, path: 001.Xray-Harmonization}
 DB_name: mimic-iv-v3.1.db
 SQL_script_name: create_hosp_sqlite.sql
+
+# Prepared datasets of the experiments (MachineFolders.datasets_root):
+# <COHORTS_ROOT>/<task>/<dataset_version>/seed_<N>
+COHORTS_ROOT: {root: cohorts, path: Xray-Harmonization}
 
 DOMAIN_DETECTION_CONFIG: {root: cohorts, path: Xray-Harmonization/domain-detection}
 DOMAIN_DETECTION_DATA:   {root: cohorts, path: Xray-Harmonization/domain-detection}

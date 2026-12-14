@@ -14,14 +14,16 @@ from .blocks.base import (
 )
 from .blocks.refs import SelectionRef, parts_by_data
 from .errors import BLOCK_ORDER, ConfigError, Violation, cross_block, structural
+from .machine import MachineFolders, ReportPaths, ResolvedPaths
+from .machine_checks import (
+    check_report_on_machine,
+    check_run_on_machine,
+    resolve_report_paths,
+    resolve_run_paths,
+    run_folder_name,
+)
 from .model_weights import ARCHITECTURE_WEIGHTS
 from .seeds import SeedsConfig
-
-_RUN_ID_MIN_DIGITS = 3
-
-
-def _seed_text(seed: int) -> str:
-    return str(seed).zfill(_RUN_ID_MIN_DIGITS)
 
 
 def _blocks_to_dict(config: Any) -> dict:
@@ -49,8 +51,15 @@ class RunConfig:
 
     def run_id(self) -> str:
         """Имя папки запуска: ``dataset_<имя>-<сид>_…_training_<сид>``."""
-        datasets = "_".join(f"{name}-{_seed_text(self.dataset_seeds[name])}" for name in sorted(self.dataset_seeds))
-        return f"dataset_{datasets}_training_{_seed_text(self.training_seed)}"
+        return run_folder_name(self.dataset_seeds, self.training_seed)
+
+    def resolve_paths(self, machine: MachineFolders) -> ResolvedPaths:
+        """Фактические пути запуска по локальным папкам машины."""
+        return resolve_run_paths(self, machine)
+
+    def check_on_machine(self, paths: ResolvedPaths) -> None:
+        """Проверки на машине 1–4; при нарушениях ``MachineCheckError`` со всеми ними."""
+        check_run_on_machine(self, paths)
 
     def to_dict(self) -> dict:
         """Сохраняемый конфиг запуска: только имена, один набор сидов.
@@ -134,6 +143,14 @@ class ExperimentConfig:
                     )
                 )
         return runs
+
+    def resolve_report_paths(self, machine: MachineFolders) -> ReportPaths | None:
+        """Пути отчёта вне запуска; ``None``, если отчёт строится в запусках или отчёта нет."""
+        return resolve_report_paths(self, machine)
+
+    def check_report_on_machine(self, paths: ReportPaths) -> None:
+        """Проверки на машине 4 и 5 для отчёта вне запуска."""
+        check_report_on_machine(self, paths)
 
     def to_dict(self) -> dict:
         result: dict[str, Any] = {"name": self.name, "description": self.description}

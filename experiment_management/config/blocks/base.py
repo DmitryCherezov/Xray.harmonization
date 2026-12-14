@@ -9,7 +9,15 @@ from typing import Any, ClassVar
 
 from ..checks import INVALID, Reader, S3, p_str
 from ..errors import Collector, ConfigError
-from .refs import ArchitectureRef, DatasetSource, GroupRef, ModelRef, SelectionRef, TagRef
+from .refs import (
+    ArchitectureRef,
+    CatalogDatasetRef,
+    DatasetSource,
+    GroupRef,
+    ModelRef,
+    SelectionRef,
+    TagRef,
+)
 
 
 @dataclass(frozen=True)
@@ -90,6 +98,10 @@ class DataConfig(BlockConfig, ABC):
         Проверки 3, 8, 9.
         """
 
+    @abstractmethod
+    def catalog_datasets(self) -> Mapping[str, CatalogDatasetRef]:
+        """Короткое имя выборки → выборка в каталоге; склейка путей и проверка на машине 1."""
+
 
 @dataclass(frozen=True)
 class HarmonizationConfig(BlockConfig, ABC):
@@ -137,6 +149,10 @@ class ReportConfig(BlockConfig, ABC):
     @abstractmethod
     def report_type_name(self) -> str:
         """Вид отчёта (``single_run``, ``experiment``, ``comparison``); проверки 1, 7."""
+
+    @abstractmethod
+    def report_scope(self) -> str:
+        """Где строится отчёт: ``run`` — шаг запуска, ``experiment`` — менеджер после запусков (правило 11)."""
 
     @abstractmethod
     def referenced_experiments(self) -> dict[str, str] | None:

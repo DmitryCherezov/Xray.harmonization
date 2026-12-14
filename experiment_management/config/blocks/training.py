@@ -1,4 +1,4 @@
-"""Блок обучения: вариант ``png_pean_binary_classification``."""
+"""Блок обучения: варианты ``png_pean_binary_classification`` и заглушка ``png_pean_untrained``."""
 
 from __future__ import annotations
 
@@ -353,7 +353,29 @@ class FlipAugmentation(Augmentation):
 
 
 # ---------------------------------------------------------------------------
-# Вариант блока
+# Варианты блока
+
+
+def _check_normalization_agrees(ck: Collector, reader: Reader, model: Any, norm: Any) -> bool:
+    """Нормализация входа согласована с числом каналов модели (структурная проверка 3)."""
+    if model is INVALID or norm is INVALID:
+        return True
+    ok = True
+    place = reader.at("input_normalization")
+    if norm.kind == "imagenet" and model.in_channels != 3:
+        ck.add(place, f"imagenet допустима только при model.in_channels: 3, указано {model.in_channels}", S3)
+        ok = False
+    if norm.kind == "custom":
+        for key, values in (("mean", norm.mean), ("std", norm.std)):
+            if len(values or []) != model.in_channels:
+                ck.add(
+                    f"{place}.{key}",
+                    f"длина списка {len(values or [])} не равна model.in_channels: {model.in_channels}",
+                    S3,
+                )
+                ok = False
+    return ok
+
 
 NAME = "png_pean_binary_classification"
 
@@ -406,20 +428,8 @@ class PngPeanBinaryClassificationTrainingConfig(TrainingConfig):
         scheduler = fields["scheduler"]
         stopping = fields["stopping"]
 
-        if model is not INVALID and norm is not INVALID:
-            place = reader.at("input_normalization")
-            if norm.kind == "imagenet" and model.in_channels != 3:
-                ck.add(place, f"imagenet допустима только при model.in_channels: 3, указано {model.in_channels}", S3)
-                ok = False
-            if norm.kind == "custom":
-                for key, values in (("mean", norm.mean), ("std", norm.std)):
-                    if len(values or []) != model.in_channels:
-                        ck.add(
-                            f"{place}.{key}",
-                            f"длина списка {len(values or [])} не равна model.in_channels: {model.in_channels}",
-                            S3,
-                        )
-                        ok = False
+        if not _check_normalization_agrees(ck, reader, model, norm):
+            ok = False
 
         if scheduler is not INVALID and scheduler.name == "reduce_on_plateau":
             place = reader.at("scheduler")
@@ -480,6 +490,58 @@ class PngPeanBinaryClassificationTrainingConfig(TrainingConfig):
         }
 
 
+UNTRAINED_NAME = "png_pean_untrained"
+
+
+@training_blocks.register(UNTRAINED_NAME)
+@dataclass(frozen=True)
+class PngPeanUntrainedTrainingConfig(TrainingConfig):
+    """Заглушка обучения (решено 2026-12-14, правило 23): модель строится и сохраняется без обучения.
+
+    ``train_on`` и ``validate_on`` нужны для списка пациентов запуска и межблочных
+    проверок; параметров обучения нет (лишние параметры запрещены).
+    """
+
+    train_on: list[DataSelection]
+    validate_on: list[DataSelection]
+    model: ModelConfig
+    input_normalization: InputNormalization
+
+    NAME: ClassVar[str] = UNTRAINED_NAME
+
+    @classmethod
+    def _read_fields(cls, ck: Collector, reader: Reader, context: BlockContext) -> Any:
+        fields = {
+            "train_on": reader.req("train_on", p_selections(nonempty=True)),
+            "validate_on": reader.req("validate_on", p_selections(nonempty=False)),
+            "model": reader.req("model", ModelConfig.read),
+            "input_normalization": reader.req("input_normalization", InputNormalization.read),
+        }
+        if not _check_normalization_agrees(ck, reader, fields["model"], fields["input_normalization"]):
+            return INVALID
+        return build(fields)
+
+    def train_selections(self) -> list[SelectionRef]:
+        return selection_refs(self.train_on, f"{self.BLOCK}.train_on")
+
+    def validation_selections(self) -> list[SelectionRef]:
+        return selection_refs(self.validate_on, f"{self.BLOCK}.validate_on")
+
+    def stopping_monitor(self) -> tuple[str, str] | None:
+        return None  # обучения нет, остановки по метрике нет
+
+    def architecture(self) -> ArchitectureRef | None:
+        return ArchitectureRef(name=self.model.name, weights=self.model.weights)
+
+    def _fields_to_dict(self) -> dict:
+        return {
+            "train_on": [selection.to_dict() for selection in self.train_on],
+            "validate_on": [selection.to_dict() for selection in self.validate_on],
+            "model": self.model.to_dict(),
+            "input_normalization": self.input_normalization.to_dict(),
+        }
+
+
 __all__ = [
     "Augmentation",
     "FlipAugmentation",
@@ -488,6 +550,7 @@ __all__ = [
     "ModelConfig",
     "OptimizerConfig",
     "PngPeanBinaryClassificationTrainingConfig",
+    "PngPeanUntrainedTrainingConfig",
     "Rotate90Augmentation",
     "SchedulerConfig",
     "StoppingConfig",

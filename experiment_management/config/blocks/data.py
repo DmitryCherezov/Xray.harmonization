@@ -19,7 +19,7 @@ from ..checks import (
 from ..errors import Collector
 from ..registry import data_blocks
 from .base import BlockContext, DataConfig, build
-from .refs import DatasetSource, SelectionRef
+from .refs import CatalogDatasetRef, DatasetSource, SelectionRef
 
 
 @dataclass(frozen=True)
@@ -127,6 +127,12 @@ class PngClassificationCohortDataConfig(DataConfig):
 
     def dataset_sources(self) -> dict[str, DatasetSource]:
         return {name: (ref.dataset, ref.task, ref.dataset_version) for name, ref in self.datasets.items()}
+
+    def catalog_datasets(self) -> dict[str, CatalogDatasetRef]:
+        return {
+            name: CatalogDatasetRef(dataset=ref.dataset, task=ref.task, dataset_version=ref.dataset_version)
+            for name, ref in self.datasets.items()
+        }
 
     def _fields_to_dict(self) -> dict:
         return {

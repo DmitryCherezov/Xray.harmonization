@@ -1,6 +1,6 @@
 # Чтение конфига эксперимента
 
-Версия: 2026-12-07 (первая версия: 2026-11-09, переписано 2026-11-13; 2026-12-03 имя папки запуска; 2026-12-04 копии выборки вместо производных выборок, поиск модели по ссылке; 2026-12-07 решения группы 1 из `work_notes/critical_issues.md`: X-1, G-3 с вопросом 7, G-4, G-5, G-6, G-7). Статус: чтение, структурные и межблочные проверки и разворачивание запусков реализованы в `Code/experiment_management/config` (2026-12-07); склейка путей и проверки на машине пока не реализованы (дефект 2.12 в `comments.md`).
+Версия: 2026-12-07 (первая версия: 2026-11-09, переписано 2026-11-13; 2026-12-03 имя папки запуска; 2026-12-04 копии выборки вместо производных выборок, поиск модели по ссылке; 2026-12-07 решения группы 1 из `work_notes/critical_issues.md`: X-1, G-3 с вопросом 7, G-4, G-5, G-6, G-7; 2026-12-14 демография из файла при версии выборки: `ReportPaths.datasets_root`, проверка на машине 4, база только для справочного хеша). Статус: чтение, структурные и межблочные проверки и разворачивание запусков реализованы в `Code/experiment_management/config` (2026-12-07); склейка путей и проверки на машине пока не реализованы (дефект 2.12 в `comments.md`).
 
 Как конфиг эксперимента читается, проверяется и превращается в объекты, с которыми работает `ExperimentManager`. Здесь только схема: пять диаграмм и пояснения к ним. Решения, их причины и таблицы допустимых значений записаны в `work_notes/config_summary.md`. Версия от 2026-11-14 учитывает обзоры от 13 и 14 ноября; разбор первых трёх кругов лежит в `work_notes/config_critics_response.md`. Версия от 2026-11-22 учитывает обзоры от 21 и 22 ноября. Версия от 2026-11-25: сиды разбиения у каждой выборки свои, производные выборки гармонизации, реализация шагов вынесена в `experiment_implementation.md`.
 
@@ -16,7 +16,7 @@
 - имя говорит, чем вариант отличается от других (например, `png_classification_cohort` и `dicom_classification_cohort`, а не `data_1` и `data_2`).
 - **Расширение после заморозки (решено 2026-12-07).** Новое допустимое значение в старом варианте (новая архитектура, метрика, тест, признак условия) добавляется, только если ни один старый конфиг не меняет результат: старый конфиг читается и даёт тот же запуск и тот же отчёт, что до добавления. Значения, которые код перебирает автоматически, этому правилу не удовлетворяют: новая категория признака из `subgroups.by` (например, новая категория расы) изменила бы таблицы старых отчётов. Для них нужен новый вариант блока (новое `block_name`) или новое имя признака. Удалить или переименовать значение, изменить его смысл или сделать параметр обязательным можно только новым вариантом под новым именем; исправление ошибки кода допустимо всегда.
 
-Первые варианты блоков: `data: png_classification_cohort`, `harmonization: no_harmonization`, `training: png_pean_binary_classification`, `performance: logits`, `report: png_binary_classification`. Их классы: `PngClassificationCohortDataConfig`, `NoHarmonizationConfig`, `PngPeanBinaryClassificationTrainingConfig`, `LogitsPerformanceConfig`, `PngBinaryClassificationReportConfig`.
+Первые варианты блоков (2026-12-14 добавлена заглушка обучения `training: png_pean_untrained`, класс `PngPeanUntrainedTrainingConfig`, описание в `work_notes/config_summary.md`, блок обучения): `data: png_classification_cohort`, `harmonization: no_harmonization`, `training: png_pean_binary_classification`, `performance: logits`, `report: png_binary_classification`. Их классы: `PngClassificationCohortDataConfig`, `NoHarmonizationConfig`, `PngPeanBinaryClassificationTrainingConfig`, `LogitsPerformanceConfig`, `PngBinaryClassificationReportConfig`.
 
 Правило имён классов: класс варианта блока называется `<вариант><тип блока>Config` (`PngClassificationCohort` + `Data` + `Config`, `NoHarmonizationConfig`). Класс выбора внутри блока называется `<имя><вид>` без `Config`: `NoneHarmonizationMethod`, `Rotate90Augmentation`, `OverallSection`; их общий предок называется по виду: `Augmentation`, `Section`. Исключений нет. Вспомогательные классы параметров внутри блока (`ModelConfig`, `GroupConfig`, `ThresholdConfig` и т. п.) вариантами не являются и по имени не выбираются.
 4. Умолчаний нет. Каждый параметр пишется явно, пропуск даёт ошибку. Лишние ключи отвергаются. Параметр, который к выбранному варианту не относится, писать нельзя. Файл конфига — в кодировке UTF-8; все числа конечны (`.inf` и `.nan` отвергаются).
@@ -86,6 +86,7 @@ classDiagram
     class PngClassificationCohortDataConfig
     class NoHarmonizationConfig
     class PngPeanBinaryClassificationTrainingConfig
+    class PngPeanUntrainedTrainingConfig
     class LogitsPerformanceConfig
     class PngBinaryClassificationReportConfig
 
@@ -149,6 +150,7 @@ classDiagram
 
     class ReportPaths {
         +report_folder: Path
+        +datasets_root: Path
         +database_file: Path
         +experiment_folders: dict~str, Path~
         +to_dict() dict
@@ -167,6 +169,7 @@ classDiagram
     DataConfig <|-- PngClassificationCohortDataConfig
     HarmonizationConfig <|-- NoHarmonizationConfig
     TrainingConfig <|-- PngPeanBinaryClassificationTrainingConfig
+    TrainingConfig <|-- PngPeanUntrainedTrainingConfig
     PerformanceConfig <|-- LogitsPerformanceConfig
     ReportConfig <|-- PngBinaryClassificationReportConfig
     NoHarmonizationConfig ..> "1" NameRegistry : методы гармонизации
@@ -209,12 +212,12 @@ classDiagram
 
 Локальные папки и папка результатов:
 
-Локальные папки задаёт пользователь в ноутбуке перед запуском и передаёт в `ExperimentManager`. Их четыре:
+Локальные папки задаёт пользователь в ноутбуке перед запуском и передаёт в `ExperimentManager`. Решено 2026-12-08 (этап 1, вопрос 1.1 в `work_notes/experiment_implementation_discussion.md`): один способ задавать пути — `MachineFolders.build(profile, roots=ROOTS)` из того же словаря корней `ROOTS`, что и `DataSetsSettings.build`; `datasets_root` = корень `cohorts` + путь из нового ключа `default.yaml` (например, `COHORTS_ROOT: {root: cohorts, path: Xray-Harmonization}`), `database_file` = `DB_root` / `DB_name` из `default.yaml`, `results_root` = корень `results`, `pretrained_root` = корень `pretrained` (обязателен только при `weights: imagenet` и при внешней модели). `pretrained_root` — папка с весами нескольких свободных предобученных моделей; файл выбирается по имени модели (точное правило имени — при работе над todo 6). Папок четыре:
 
 | Поле `MachineFolders` | Что лежит | Пример на текущей машине |
 |---|---|---|
 | `datasets_root` | подготовленные выборки; конкретная выборка находится внутри по имени, задаче, версии и сиду | `E:\004.cohorts\Xray-Harmonization` |
-| `database_file` | файл базы данных; из неё отчёт берёт пол, расу и возраст | `E:\003.DataBase\001.Xray-Harmonization\mimic-iv-v3.1.db` |
+| `database_file` | файл базы данных; эксперимент его не читает (2026-12-14: пол, возраст и расу отчёт берёт из файла демографии выборки), хеш записывается справочно, если файл есть | `E:\003.DataBase\001.Xray-Harmonization\mimic-iv-v3.1.db` |
 | `pretrained_root` | модели, сделанные не нашими запусками: начальные веса для обучения (например, ImageNet) и внешние обученные модели для проверки | пока нет |
 | `results_root` | всё, что создают запуски и отчёты | пока нет |
 
@@ -250,7 +253,7 @@ results/
 - код: номер коммита git, ветка, пометка о незакоммиченных правках; сами правки (`git diff`) сохраняются рядом файлом `code.diff`, так что код восстанавливается точно: коммит плюс эти правки;
 - новые файлы, ещё не добавленные в git: пометка и список имён без содержимого (`git diff` их не видит);
 - окружение: версии Python, PyTorch и Lightning, модель видеокарты: при тех же сидах результат может немного отличаться на других версиях и другой видеокарте;
-- хеши входов: сертификат каждой выборки, файл весов, модель по ссылке, база данных. Хеш базы (большой файл) считается один раз на эксперимент и копируется в запись каждого запуска.
+- хеши входов: сертификат каждой выборки, файл демографии каждой выборки (2026-12-14), файл весов, модель по ссылке, база данных (справочно; записывается, если файл базы есть). Хеш базы (большой файл) считается один раз на эксперимент и копируется в запись каждого запуска.
 
 **Состояние запуска** (`status.yaml`). `ExperimentManager` обновляет его после каждого шага: данные, гармонизация, обучение, производительность, отчёт. Шаг отчёта есть в запуске только при `type: single_run`; при `type: experiment` его в запуске и в `status.yaml` нет, отчёт `experiment` строит менеджер после всех запусков (решено 2026-12-07, G-7). По каждому шагу записываются состояние (`running`, `done`, `failed`), время начала и конца, при сбое текст ошибки, а у шагов с выходными файлами (модель и список пациентов, таблица выходов, файлы отчёта) ещё и хеши этих файлов. Запуск готов, когда все его шаги в состоянии `done`.
 
@@ -269,8 +272,8 @@ results/
 | Поле | Что это | Когда есть | Вход или выход |
 |---|---|---|---|
 | `run_folder` | папка запуска | всегда | выход: её создаёт запуск |
-| `dataset_folders` | папки выборок, у каждой выборки со своим сидом разбиения | есть блок данных | вход |
-| `database_file` | файл базы данных | есть блок отчёта | вход |
+| `dataset_folders` | папки выборок, у каждой выборки со своим сидом разбиения; через сертификат сида в них находится и файл демографии выборки (ссылка `storage.demographics`, 2026-12-14) | есть блок данных | вход |
+| `database_file` | файл базы данных; только для справочного хеша, не обязателен (2026-12-14) | есть блок отчёта | вход (не проверяется) |
 | `weights_file` | предобученные начальные веса для обучения | есть блок обучения и веса не `scratch` | вход |
 | `trained_model_file` | модель своего запуска: её сохраняет блок обучения и читает блок производительности | есть блок обучения | выход: файл создаёт запуск |
 | `model_file` | модель, взятая по ссылке: из другого эксперимента или внешняя | блока обучения нет, а блок производительности есть | вход |
@@ -283,14 +286,15 @@ results/
 
 Правило: `ResolvedPaths` содержит каждый путь, который запуск читает или пишет, и для каждого пути известно, вход это или выход. Исключение составляют служебные файлы папки запуска (`config.yaml`, `paths.yaml`, `provenance.yaml`, `status.yaml`, `code.diff`): их место задаёт сама папка запуска. Проверки на машине относятся только ко входам. Таблица описывает пути одного запуска. Пути для отчёта, который строится вне запуска, собирает `ExperimentConfig.resolve_report_paths` в объект `ReportPaths`.
 
-Откуда берутся файлы: `dataset_folders` из `datasets_root`; `database_file` из одноимённого поля `MachineFolders`; `weights_file` и внешняя модель в `model_file` из `pretrained_root`; модель другого эксперимента в `model_file` и её `patients_file`, а также `run_folder`, `trained_model_file`, `outputs_file`, `logs_folder` и `report_folder` из `results_root`.
+Откуда берутся файлы: `dataset_folders` из `datasets_root`; файл демографии выборки — по ссылке из сертификата сида (отдельного поля нет, как и у `data_root`); `database_file` из одноимённого поля `MachineFolders`; `weights_file` и внешняя модель в `model_file` из `pretrained_root`; модель другого эксперимента в `model_file` и её `patients_file`, а также `run_folder`, `trained_model_file`, `outputs_file`, `logs_folder` и `report_folder` из `results_root`.
 
 Поля `ReportPaths`:
 
 | Поле | Что это |
 |---|---|
 | `report_folder` | куда сохраняется отчёт: папка `report` своего эксперимента; для отчёта по ссылке папка `results/<имя конфига>/`, а для `single_run` по ссылке внутри неё по папке на запуск |
-| `database_file` | файл базы данных |
+| `datasets_root` | корень подготовленных выборок (поле `MachineFolders`); по нему и по сохранённым конфигам запусков отчёт находит сертификаты сидов и файлы демографии выборок (2026-12-14) |
+| `database_file` | файл базы данных; только для справочного хеша (2026-12-14) |
 | `experiment_folders` | корневые папки экспериментов (в них лежат папки запусков и `report/`), результаты которых читает отчёт: для `experiment` по своим запускам одна (свой эксперимент), для отчёта по ссылке по одной на каждое короткое имя из `experiments` |
 
 ## Диаграмма 2. Состав блоков данных и обучения
@@ -325,6 +329,12 @@ classDiagram
         +loss: LossConfig
         +max_epochs: int
         +stopping: StoppingConfig
+    }
+    class PngPeanUntrainedTrainingConfig {
+        +train_on: list~DataSelection~
+        +validate_on: list~DataSelection~
+        +model: ModelConfig
+        +input_normalization: InputNormalization
     }
     class Augmentation {
         <<abstract>>
@@ -384,6 +394,11 @@ classDiagram
     PngPeanBinaryClassificationTrainingConfig *-- SchedulerConfig
     PngPeanBinaryClassificationTrainingConfig *-- LossConfig
     PngPeanBinaryClassificationTrainingConfig *-- StoppingConfig
+    PngPeanUntrainedTrainingConfig *-- "1..*" DataSelection : train_on
+    PngPeanUntrainedTrainingConfig *-- "0..*" DataSelection : validate_on
+    PngPeanUntrainedTrainingConfig *-- ModelConfig
+    PngPeanUntrainedTrainingConfig *-- InputNormalization
+    note for PngPeanUntrainedTrainingConfig "заглушка обучения (2026-12-14):<br/>модель строится и сохраняется<br/>с начальными весами, без обучения"
 ```
 
 ## Диаграмма 3. Состав блоков гармонизации, производительности и отчёта
@@ -739,10 +754,10 @@ sequenceDiagram
 12. Внешняя модель (`performance.model` при `kind: external`) и блок отчёта: допустим только `threshold.rule: fixed` (X-1).
 
 Проверки на машине, полный список:
-1. Формат изображений, задача (`task`), версия (`dataset_version`) и названия частей совпадают с сертификатом выборки; у каждой выборки есть все сиды из её списка в `seeds.dataset`.
+1. Задача (`task`), версия (`dataset_version`) и названия частей совпадают с сертификатом выборки; у каждой выборки есть все сиды из её списка в `seeds.dataset`. Формат изображений не сверяется (решено 2026-12-08).
 2. Файл предобученных весов существует, если веса не `scratch`.
 3. Запуск, из которого берётся модель, существует и содержит файл модели и список пациентов обучения, если модель задана ссылкой на эксперимент. Запуск ищется по коротким именам эксперимента-источника: каждое из них есть в текущем эксперименте с той же выборкой, задачей, версией и сидом, сид обучения тот же; лишние выборки текущего эксперимента (копии для гармонизации) допустимы. Если в конфиге есть блок отчёта с `rule: youden`, по сохранённому конфигу эксперимента, где модель обучалась (при цепочке ссылок — по последнему в цепочке), проверяется межблочная проверка 11; если в конце цепочки внешняя модель, допустим только `rule: fixed` (X-1).
-4. Файл базы данных существует, если в конфиге есть блок отчёта. Нужна и отчёту, который строится вне запуска.
+4. Демография выборок, если в конфиге есть блок отчёта (изменено 2026-12-14; было «файл базы данных существует»): у каждой выборки в сертификате сида есть ссылка `storage.demographics`, файл `demographics.csv` существует, рядом есть `demographics.yaml`, sha256 CSV совпадает со справкой. Для отчёта вне запуска — по выборкам всех запусков, из которых отчёт берёт выходы, через `datasets_root` и сохранённые конфиги запусков. Файл базы не обязателен.
 5. Для отчёта по ссылке: каждый эксперимент из `experiments` существует, все его запуски завершены и содержат сохранённые выходы, а имя выборки каждой группы есть в блоке данных сохранённого конфига её эксперимента. Для каждой группы из `chosen_on` по сохранённому конфигу эксперимента, где модель обучалась, проверяется межблочная проверка 11; если модель эксперимента внешняя, допустим только `rule: fixed` (X-1). В отчёте `experiment` по своим запускам групп со ссылкой нет, поэтому там проверка 5 ничего не проверяет.
 
 Проверки на машине выполняются для всех запусков до начала первого. Тогда ошибка в пути обнаруживается сразу, а не после нескольких часов обучения.
@@ -813,7 +828,7 @@ training:
     in_channels: 3
     aggregation: gap
     evidence_threshold: 0.5
-  batch_size: 4
+  batch_size: 32
   balance_classes: true
   augmentation: []
   input_normalization: none

@@ -48,6 +48,18 @@ class ModelRef:
 
 
 @dataclass(frozen=True)
+class CatalogDatasetRef:
+    """Выборка в каталоге: имя, задача, версия (папка ``<task>/<dataset_version>/seed_<N>``).
+
+    Нужна склейке путей и проверке на машине 1.
+    """
+
+    dataset: str
+    task: str
+    dataset_version: str
+
+
+@dataclass(frozen=True)
 class ArchitectureRef:
     """Архитектура модели и начальные веса (межблочная проверка 5)."""
 

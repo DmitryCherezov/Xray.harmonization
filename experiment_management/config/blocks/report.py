@@ -54,8 +54,13 @@ BY_REFERENCE_RULE = "в отчёте по ссылке (в конфиге нет
 
 
 class ReportType:
-    """Вид отчёта: допустимые тесты и размеры эффекта (структурная проверка 6)."""
+    """Вид отчёта: допустимые тесты и размеры эффекта (структурная проверка 6).
 
+    ``SCOPE`` — где строится отчёт (правило 11): ``run`` — шагом отчёта в каждом запуске,
+    ``experiment`` — менеджером после запусков; по ссылке — всегда менеджером.
+    """
+
+    SCOPE: ClassVar[str] = ""
     TESTS: ClassVar[tuple[str, ...]] = ()
     AUC_ONLY_TESTS: ClassVar[tuple[str, ...]] = ()
     EFFECT_SIZES: ClassVar[tuple[str, ...]] = ()
@@ -65,6 +70,7 @@ class ReportType:
 class SingleRunReportType(ReportType):
     """Один запуск; тесты перевыборкой пациентов, для AUC ещё кластерный DeLong."""
 
+    SCOPE = "run"
     TESTS = ("bootstrap_unpaired", "bootstrap_paired", "delong_unpaired", "delong_paired")
     AUC_ONLY_TESTS = ("delong_unpaired", "delong_paired")
     EFFECT_SIZES = ("none",)
@@ -74,6 +80,7 @@ class SingleRunReportType(ReportType):
 class ExperimentReportType(ReportType):
     """Эксперимент целиком; сравнения парные по запускам."""
 
+    SCOPE = "experiment"
     TESTS = ("wilcoxon", "paired_t")
     EFFECT_SIZES = ("none", "rank_biserial_paired")
 
@@ -82,6 +89,7 @@ class ExperimentReportType(ReportType):
 class ComparisonReportType(ReportType):
     """Сравнение экспериментов (только по ссылке); сравнения непарные по запускам."""
 
+    SCOPE = "experiment"
     TESTS = ("mann_whitney", "welch_t")
     EFFECT_SIZES = ("none", "cliffs_delta")
 
@@ -600,6 +608,9 @@ class PngBinaryClassificationReportConfig(ReportConfig):
 
     def report_type_name(self) -> str:
         return self.type
+
+    def report_scope(self) -> str:
+        return self.report_type.SCOPE
 
     def referenced_experiments(self) -> dict[str, str] | None:
         return None if self.experiments is None else dict(self.experiments)

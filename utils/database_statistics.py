@@ -1,4 +1,3 @@
-import re
 from pathlib import Path
 import sqlite3
 import pandas as pd
@@ -1043,7 +1042,6 @@ def population_mAs_statistics(
 
 # Image filenames in dataset CSV files: {pid}_{sid}_{iid}.png,
 # for example p10000032_s50414267_<image id>.png.
-_DATASET_FILENAME_PATTERN = re.compile(r"^p(\d+)_s\d+_")
 
 # SQLite limits the number of parameters in one query.
 _SQLITE_PARAMETER_CHUNK = 900
@@ -1075,8 +1073,10 @@ def get_dataset_split_demographics(
             gender      "M", "F", or None if not defined
             anchor_age  integer age, or None if not defined
     """
+    from utils.image_filenames import filename_format_of, parse_image_filename
     from utils.templates_split import SplitNames
 
+    filename_format = filename_format_of(dataset.certificate)
     rows: list[dict[str, object]] = []
 
     for split_name in SplitNames:
@@ -1087,22 +1087,19 @@ def get_dataset_split_demographics(
             split_df["filename"],
             split_df["label"],
         ):
-            match = _DATASET_FILENAME_PATTERN.match(
-                Path(str(filename)).name
-            )
-
-            if match is None:
+            try:
+                image_name = parse_image_filename(filename, filename_format)
+            except ValueError as error:
                 raise ValueError(
-                    "Cannot read the patient ID from the image filename "
-                    f"{filename!r} in {csv_path}. Expected format: "
-                    "p<subject_id>_s<study_id>_<image_id>.png"
-                )
+                    f"Cannot read the patient ID from the image filename "
+                    f"{filename!r} in {csv_path}: {error}"
+                ) from None
 
             rows.append(
                 {
                     "split": split_name.value,
                     "label": int(label),
-                    "subject_id": int(match.group(1)),
+                    "subject_id": image_name.patient_id,
                 }
             )
 
