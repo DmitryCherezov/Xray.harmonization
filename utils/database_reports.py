@@ -1963,7 +1963,6 @@ def _write_pdf_copies(
 
 def generate_population_pdf_report(
     dataset,
-    db_path: str | Path,
     output_paths: Sequence[str | Path],
     title: str | None = None,
     class_names: Sequence[str] = (
@@ -1979,7 +1978,9 @@ def generate_population_pdf_report(
     dataset is a DatasetVersion from utils.data_repository_utils, for
     example dataset_catalog.get(..., seed=1). Patients are read from its
     training, validation, and test CSV files; sex and age (anchor_age)
-    are read from the patients table of db_path.
+    are read from the demographics file of the dataset version
+    (demographics.csv referenced by storage.demographics in the seed
+    certificate, todo 21). The database is not opened.
 
     Page 1: age-sex pyramids. Rows are training, validation, and test;
     the left pyramid is the negative class and the right pyramid the
@@ -2016,6 +2017,7 @@ def generate_population_pdf_report(
         The patient-level demographics used for the report.
     """
     from utils.database_statistics import get_dataset_split_demographics
+    from utils.dataset_demographics import verify_demographics
 
     paths = _validate_binary_dataset_report_paths(output_paths)
 
@@ -2034,7 +2036,8 @@ def generate_population_pdf_report(
     if max_percent <= 0:
         raise ValueError("max_percent must be greater than 0.")
 
-    demographics = get_dataset_split_demographics(dataset, db_path)
+    demographics = get_dataset_split_demographics(dataset)
+    demographics_sha256 = verify_demographics(dataset.demographics_path)
 
     largest_percent = 0.0
 
@@ -2158,12 +2161,15 @@ def generate_population_pdf_report(
         Paragraph(
             "Patients are unique subject IDs read from the image filenames "
             "of the training, validation, and test CSV files of this seed. "
-            "Sex and age come from the MIMIC-IV patients table. Age is "
+            "Sex and age come from the demographics file of the dataset "
+            "version (demographics.csv, collected from the MIMIC-IV "
+            "patients table when the version was prepared; sha256 "
+            f"{demographics_sha256}). Age is "
             "anchor_age: the age of the patient in the anchor year of "
             "MIMIC-IV, not the age at the time of the X-ray study; "
             "patients older than 89 are recorded as 91 (group 90+). "
             "The first age group (18–19) covers only two years. "
-            "Patients without sex or age in the database (for example, "
+            "Patients without sex or age in the demographics file (for example, "
             "placeholder records for MIMIC-CXR patients missing from "
             "MIMIC-IV) are counted as not defined and excluded from the "
             "pyramids and tests.",

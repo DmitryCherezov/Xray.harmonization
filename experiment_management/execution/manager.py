@@ -218,7 +218,8 @@ class ExperimentManager:
         return RunPlan(run.run_id(), decision, to_run, order)
 
     def _database_hash(self, paths: ResolvedPaths) -> str | None:
-        if paths.database_file is None:
+        """Справочный хеш базы (эксперимент её не читает, todo 21): ``None``, если файла базы нет."""
+        if paths.database_file is None or not paths.database_file.is_file():
             return None
         if self._database_sha256 is None:
             self._database_sha256 = file_sha256(paths.database_file)

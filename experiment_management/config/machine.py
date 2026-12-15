@@ -138,15 +138,22 @@ class ResolvedPaths:
 
 @dataclass(frozen=True)
 class ReportPaths:
-    """Пути отчёта, который строится вне запуска (``experiment`` и любой отчёт по ссылке)."""
+    """Пути отчёта, который строится вне запуска (``experiment`` и любой отчёт по ссылке).
+
+    ``datasets_root`` (todo 21): по нему и по сохранённым конфигам запусков отчёт
+    находит сертификаты сидов и файлы демографии выборок своих и чужих запусков.
+    ``database_file`` — только для справочного хеша базы.
+    """
 
     report_folder: Path
+    datasets_root: Path
     database_file: Path
     experiment_folders: dict[str, Path]
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "report_folder": str(self.report_folder),
+            "datasets_root": str(self.datasets_root),
             "database_file": str(self.database_file),
             "experiment_folders": {name: str(path) for name, path in self.experiment_folders.items()},
         }

@@ -15,6 +15,10 @@ from typing import Callable, Sequence
 import numpy as np
 from PIL import Image
 
+from utils.dataset_demographics import (
+    CERTIFICATE_SCHEMA_VERSION,
+    require_dataset_demographics,
+)
 from utils.templates_split import (
     ClinicalCondition,
     DetectorType,
@@ -488,6 +492,8 @@ def _path_reference(
 #           version/
 #               images/                 converted images, shared by all seeds
 #               images.yaml             conversion information
+#               demographics.csv        patients of the version (todo 21,
+#               demographics.yaml       utils.dataset_demographics)
 #
 #       config_path/
 #           version/
@@ -827,7 +833,10 @@ def split_datasets(
     Split two image dictionaries for one seed and write the split files.
 
     The images must be prepared first with prepare_dataset_images,
-    using the same dictionaries, data_path, and version.
+    using the same dictionaries, data_path, and version, and the
+    demographics file of the version must exist (Demographics cell,
+    utils.dataset_demographics.write_dataset_demographics). The
+    certificate (schema 1.2) references it as storage.demographics.
 
     dictionary_a represents the negative class, label 0.
     dictionary_b represents the positive class, label 1.
@@ -919,6 +928,12 @@ def split_datasets(
             f"Prepared images were not found in {data_version_root}. "
             "Run prepare_dataset_images for this version first."
         )
+
+    # Patient demographics of the version (todo 21): required, unchanged.
+    demographics_path = require_dataset_demographics(
+        data_path,
+        version,
+    )
 
     images_info = _read_images_info(images_info_path)
     conversion = images_info.get("image_conversion", {})
@@ -1169,7 +1184,7 @@ def split_datasets(
         )
 
         certificate = {
-            "schema_version": "1.1",
+            "schema_version": CERTIFICATE_SCHEMA_VERSION,
 
             "dataset": {
                 "name": dataset_name,
@@ -1210,6 +1225,13 @@ def split_datasets(
                 # possible, absolute on different Windows drives.
                 "data_root": _path_reference(
                     images_root,
+                    config_root,
+                ),
+
+                # demographics.csv of the version (todo 21); its sha256
+                # is in demographics.yaml next to it.
+                "demographics": _path_reference(
+                    demographics_path,
                     config_root,
                 ),
 

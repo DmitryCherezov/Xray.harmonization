@@ -24,7 +24,7 @@ from experiment_management.config.blocks import (
     SubgroupsSection,
 )
 
-from .data import ReportRun, group_filter, select_group
+from .data import RACE_NOT_MAPPED, ReportRun, group_filter, select_group
 from .stats import (
     PREVALENCE_FREE,
     Threshold,
@@ -139,7 +139,7 @@ def _subgroup_masks(rows: pd.DataFrame, grouping: list[str], age_groups) -> list
                 [(f"age={_fmt_age(pair)}", rows["age"].between(pair[0], pair[1])) for pair in age_groups]
             )
         elif feature == "race":
-            raise NotImplementedError("раса из базы пока не читается (todo 9, 10): подгруппы по расе недоступны")
+            raise NotImplementedError(f"{RACE_NOT_MAPPED}: подгруппы по расе недоступны")
         else:
             raise ValueError(f"неизвестный признак {feature}")
     combos: list[tuple[str, pd.Series]] = [("", pd.Series(True, index=rows.index))]
@@ -187,6 +187,51 @@ def compute_subgroups(result: RunResult, report, section: SubgroupsSection) -> p
                     result.values[(f"{tag}|{name}", metric)] = row["value"]
                     rows.append({**base, **row})
     return pd.DataFrame(rows)
+
+
+# Признак подгруппы → столбец выходов, по которому пациент без значения не входит в подгруппы.
+_SUBGROUP_COLUMNS = {"sex": "sex", "age_group": "age"}
+
+
+def subgroups_missing(result: RunResult, report, section: SubgroupsSection) -> pd.DataFrame:
+    """Пациенты и снимки групп без пола или без возраста: в подгруппы по этому признаку не входят.
+
+    Число показывается рядом с таблицей подгрупп (``config_summary.md``, «Сведения о
+    пациенте для подгрупп»); в группах без условия такие пациенты учитываются.
+    """
+    features = [feature for feature in _SUBGROUP_COLUMNS if any(feature in grouping for grouping in section.by)]
+    rows = []
+    for tag in section.groups:
+        group = report.groups[tag]
+        if not _belongs(result.run, group):
+            continue
+        selected = select_group(result.run.outputs, group).rows
+        for feature in features:
+            column = _SUBGROUP_COLUMNS[feature]
+            missing = selected[selected[column].isna()]
+            rows.append({
+                "run": result.run.run_id,
+                "group": tag,
+                "feature": "sex" if feature == "sex" else "age",
+                "patients": int(missing["patient_id"].nunique()),
+                "images": len(missing),
+            })
+    return pd.DataFrame(rows, columns=["run", "group", "feature", "patients", "images"])
+
+
+def missing_lines(table: pd.DataFrame) -> list[str]:
+    """Строки «без пола: N пациентов, M снимков» по группам; по нескольким запускам — от min до max."""
+    lines = []
+    if table is None or not len(table):
+        return lines
+    words = {"sex": "без пола", "age": "без возраста"}
+    for (group, feature), part in table.groupby(["group", "feature"], sort=False):
+        patients = sorted(set(part["patients"]))
+        images = sorted(set(part["images"]))
+        text_p = str(patients[0]) if len(patients) == 1 else f"{patients[0]}–{patients[-1]}"
+        text_i = str(images[0]) if len(images) == 1 else f"{images[0]}–{images[-1]}"
+        lines.append(f"группа {group}, {words[feature]}: {text_p} пациентов, {text_i} снимков (в подгруппы по признаку не входят)")
+    return lines
 
 
 def _same_images(a: pd.DataFrame, b: pd.DataFrame) -> bool:
@@ -244,6 +289,7 @@ def compute_run(run: ReportRun, report: PngBinaryClassificationReportConfig, sin
             result.tables["overall"] = compute_overall(result, report, section)
         elif isinstance(section, SubgroupsSection):
             result.tables["subgroups"] = compute_subgroups(result, report, section)
+            result.tables["subgroups_missing"] = subgroups_missing(result, report, section)
         elif isinstance(section, ComparisonsSection) and single_run_tests:
             result.tables["comparisons"] = compute_single_run_comparisons(result, report, section)
         elif isinstance(section, ComparisonsSection):

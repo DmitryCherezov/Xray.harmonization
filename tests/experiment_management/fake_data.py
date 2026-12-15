@@ -1,9 +1,11 @@
 """Поддельные выборки, сертификаты, снимки и база данных для юнит-тестов.
 
 Раскладка как у настоящей выборки: ``<datasets_root>/<task>/<version>/images/``
-(снимки один раз на версию) и ``<task>/<version>/seed_<N>/`` с CSV частей и
-``config/certificate.yaml``. Имена снимков ``p<subject>_s<study>_<image>.png``.
-Ничего не скачивается и не читается с настоящих дисков.
+(снимки один раз на версию, ``images.yaml``, файл демографии ``demographics.csv``
+и справка ``demographics.yaml``) и ``<task>/<version>/seed_<N>/`` с CSV частей и
+``config/certificate.yaml`` (ссылка ``storage.demographics``, todo 21). Имена
+снимков ``p<subject>_s<study>_<image>.png``. Ничего не скачивается и не читается
+с настоящих дисков.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import csv
 import random
 import sqlite3
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -80,13 +83,30 @@ def make_dataset(
     seeds: tuple[int, ...] = (1, 2, 3),
     images: list[FakeImage] | None = None,
     image_size: int = 32,
+    demographics: bool = True,
+    stub_subjects: frozenset[int] = frozenset(),
 ) -> Path:
-    """Создаёт выборку с сертификатами по сидам; возвращает папку версии."""
+    """Создаёт выборку с сертификатами по сидам; возвращает папку версии.
+
+    ``demographics`` — файл демографии версии (по поддельной базе ``make_database``
+    во временной папке вне ``datasets_root``) и ссылка в сертификатах (схема 1.2);
+    без него — сертификаты 1.0 без ссылки. ``stub_subjects`` — заглушки базы.
+    """
     images = images if images is not None else make_images(10, 2)
     version_root = datasets_root / task / version
     images_root = version_root / "images"
     for image in images:
         write_png(images_root / image.filename, 80 + 80 * image.label, image_size, noise_seed=image.study_id)
+    (version_root / "images.yaml").write_text(
+        yaml.safe_dump({"schema_version": "1.0", "version": version, "filename_format": FILENAME_FORMAT}),
+        encoding="utf-8",
+    )
+    if demographics and not (version_root / "demographics.csv").exists():
+        from utils.dataset_demographics import write_dataset_demographics
+
+        with tempfile.TemporaryDirectory() as folder:
+            database = make_database(Path(folder) / "fake-mimic.db", images, stub_subjects=stub_subjects)
+            write_dataset_demographics(database, datasets_root / task, version)
     for seed in seeds:
         seed_root = version_root / f"seed_{seed}"
         config_root = seed_root / "config"
@@ -101,26 +121,49 @@ def make_dataset(
                 for image in part_images:
                     writer.writerow([image.filename, image.label])
             certificate_splits[part] = {"csv": f"../{part}.csv", "data_directory": "."}
+        storage = {"csv_root": "..", "data_root": "../../images"}
+        if demographics:
+            storage["demographics"] = "../../demographics.csv"
         certificate = {
-            "schema_version": "1.0",
+            "schema_version": "1.2" if demographics else "1.0",
             "dataset": {"name": dataset, "version": version, "seed": seed},
             "generation": {"filename_format": FILENAME_FORMAT, "random_state": seed},
-            "storage": {"csv_root": "..", "data_root": "../../images"},
+            "storage": storage,
             "splits": certificate_splits,
         }
         (config_root / "certificate.yaml").write_text(yaml.safe_dump(certificate), encoding="utf-8")
     return version_root
 
 
-def make_database(path: Path, images: list[FakeImage]) -> Path:
-    """SQLite с таблицей ``patients`` (``subject_id``, ``gender``, ``anchor_age``, ``anchor_year``)."""
+def fake_sex(subject: int) -> str:
+    return "F" if subject % 3 == 0 else "M"
+
+
+def fake_age(subject: int) -> int:
+    return 20 + (subject * 7) % 70
+
+
+def make_database(path: Path, images: list[FakeImage], *, stub_subjects: frozenset[int] = frozenset()) -> Path:
+    """SQLite с таблицами ``patients`` (``subject_id``, ``gender``, ``anchor_age``, ``anchor_year``)
+    и ``admissions`` (``subject_id``, ``hadm_id``, ``race``) по схеме ``create_hosp_sqlite.sql``.
+
+    Пол ``fake_sex``, возраст ``fake_age``; у ``stub_subjects`` (заглушки) только
+    ``subject_id``. Каждый пациент, кроме заглушек, — одна госпитализация с расой ``WHITE``.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path) as connection:
+    connection = sqlite3.connect(path)
+    with connection:
         connection.execute(
             "CREATE TABLE patients (subject_id INTEGER PRIMARY KEY, gender TEXT, anchor_age INTEGER, anchor_year INTEGER)"
         )
+        connection.execute("CREATE TABLE admissions (subject_id INTEGER NOT NULL, hadm_id INTEGER PRIMARY KEY, race TEXT)")
         for subject in sorted({image.subject_id for image in images}):
-            gender = "F" if subject % 3 == 0 else "M"
-            age = 20 + (subject * 7) % 70
-            connection.execute("INSERT INTO patients VALUES (?, ?, ?, ?)", (subject, gender, age, 2150))
+            if subject in stub_subjects:
+                connection.execute("INSERT INTO patients (subject_id) VALUES (?)", (subject,))
+                continue
+            connection.execute(
+                "INSERT INTO patients VALUES (?, ?, ?, ?)", (subject, fake_sex(subject), fake_age(subject), 2150)
+            )
+            connection.execute("INSERT INTO admissions (subject_id, race) VALUES (?, ?)", (subject, "WHITE"))
+    connection.close()
     return path

@@ -3,8 +3,10 @@
 Состав (``config_summary.md``): когда и где; код — коммит git, ветка, пометка о
 незакоммиченных правках, сами правки в ``code.diff``, список неотслеживаемых
 файлов; окружение — версии Python, PyTorch, Lightning, видеокарта; ресурсы машины
-и режим детерминизма; хеши входов — сертификаты выборок, файл весов, модель по
-ссылке, база данных (хеш базы считается один раз на эксперимент).
+и режим детерминизма; хеши входов — сертификаты выборок, файлы демографии выборок
+(``inputs.demographics``, todo 21: отчёт сверяет с ними файл при построении), файл
+весов, модель по ссылке, база данных (справочно, если файл базы есть; считается один
+раз на эксперимент).
 
 ``code.identity`` — то, с чем сравнивается код при продолжении запуска:
 коммит, хеш ``git diff HEAD`` и хеш содержимого неотслеживаемых файлов
@@ -118,12 +120,24 @@ def environment() -> dict[str, Any]:
     }
 
 
+def demographics_hashes(paths: ResolvedPaths) -> dict[str, str | None]:
+    """sha256 файла демографии каждой выборки запуска (по короткому имени); ``None`` — ссылки в сертификате нет."""
+    from experiment_management.config.machine_checks import seed_demographics
+
+    hashes: dict[str, str | None] = {}
+    for name, folder in paths.dataset_folders.items():
+        path = seed_demographics(folder, verify=False).path
+        hashes[name] = file_sha256(path) if path is not None and path.is_file() else None
+    return hashes
+
+
 def input_hashes(paths: ResolvedPaths, database_sha256: str | None) -> dict[str, Any]:
     certificates = {
         name: file_sha256(folder / "config" / "certificate.yaml") for name, folder in paths.dataset_folders.items()
     }
     return {
         "certificates": certificates,
+        "demographics": demographics_hashes(paths),
         "weights_file": None if paths.weights_file is None else file_sha256(paths.weights_file),
         "model_file": None if paths.model_file is None else file_sha256(paths.model_file),
         "database_file": database_sha256,

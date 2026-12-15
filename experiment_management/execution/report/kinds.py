@@ -19,7 +19,7 @@ import yaml
 
 from experiment_management.config import ExperimentConfig, ReportPaths, ResolvedPaths, RunConfig
 from experiment_management.config.blocks import PngBinaryClassificationReportConfig
-from experiment_management.config.machine_checks import read_saved_runs, run_finished
+from experiment_management.config.machine_checks import dataset_seed_folders, read_saved_runs, run_finished
 
 from ..base import ReportStep, RunContext
 from ..registry import report_kinds, report_steps, section_builders
@@ -28,6 +28,7 @@ from .compute import (
     RunResult,
     compute_run,
     experiment_comparisons,
+    missing_lines,
     summary_table,
 )
 from .data import UNTRAINED_MARK, ReportRun, attach_demographics, load_run, select_group
@@ -54,7 +55,7 @@ class ReportSettings:
     name: str
     description: str
     built: str
-    database_file: Path
+    database_file: Path | None  # только для справки: демография берётся из файлов выборок (todo 21)
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +84,7 @@ class PassportBuilder(SectionBuilder):
     def runs(self, doc: Document, results: list[RunResult], tables: dict[str, pd.DataFrame]) -> None:
         self._passport(doc, results)
         tables["passport_runs"] = pd.DataFrame([_run_line(r) for r in results])
+        tables["passport_demographics"] = _demographics_table(results[0].run)
 
     def _passport(self, doc: Document, results: list[RunResult]) -> None:
         settings = self.settings
@@ -104,8 +106,10 @@ class PassportBuilder(SectionBuilder):
         doc.text("Порог", "h2")
         threshold = settings.report.threshold
         doc.text(f"правило {threshold.rule}; выбран на группе {fmt(threshold.chosen_on)}; значение по запускам — в таблице запусков")
-        doc.text("База данных", "h2")
-        doc.text(f"файл {settings.database_file}; sha256 {first.provenance.get('inputs', {}).get('database_file')}")
+        doc.text("Демография и база данных", "h2")
+        doc.text("Пол и возраст — из файла демографии версии каждой выборки (demographics.csv), не из базы; "
+                 "sha256 — записанный в provenance.yaml первого запуска и фактический.")
+        doc.table(_demographics_table(first))
         doc.text("Пути на машине (paths.yaml первого запуска)", "h2")
         doc.text(yaml.safe_dump(first.paths, allow_unicode=True, sort_keys=False))
         doc.text("Окружение (provenance.yaml первого запуска)", "h2")
@@ -113,6 +117,23 @@ class PassportBuilder(SectionBuilder):
             {key: first.provenance.get(key) for key in ("environment", "resources", "determinism", "machine")},
             allow_unicode=True, sort_keys=False,
         ))
+
+
+def _demographics_table(run: ReportRun) -> pd.DataFrame:
+    """Файл демографии каждой выборки запуска; хеш базы — справочно (или «нет»)."""
+    database = (run.provenance.get("inputs") or {}).get("database_file")
+    rows = [
+        {
+            "выборка": name,
+            "файл демографии": str(item["path"]),
+            "sha256 в provenance.yaml": item["recorded"],
+            "sha256 фактический": item["sha256"],
+            "sha256 базы (справочно)": database or "нет",
+        }
+        for name, item in sorted(run.demographics.items())
+    ]
+    return pd.DataFrame(rows, columns=["выборка", "файл демографии", "sha256 в provenance.yaml",
+                                       "sha256 фактический", "sha256 базы (справочно)"])
 
 
 def _run_line(result: RunResult) -> dict[str, Any]:
@@ -272,6 +293,8 @@ class SubgroupsBuilder(SectionBuilder):
         doc.text("Подгруппы", "h1")
         table = result.tables.get("subgroups", pd.DataFrame())
         doc.table(table, self.COLUMNS)
+        for line in missing_lines(result.tables.get("subgroups_missing")):
+            doc.text(line)
         if "forest" in self.section.plots and len(table):
             for metric in self.section.metrics:
                 part = table[table["metric"] == metric].assign(label=lambda t: t["group"] + " " + t["subgroup"])
@@ -287,6 +310,9 @@ class SubgroupsBuilder(SectionBuilder):
         tables["subgroups_runs"] = per_run
         summary = summary_table(results, "subgroups", ["group", "grouping", "subgroup"])
         tables["subgroups_summary"] = summary
+        missing = pd.concat([r.tables["subgroups_missing"] for r in results if "subgroups_missing" in r.tables],
+                            ignore_index=True)
+        tables["subgroups_missing"] = missing
         if len(per_run):
             sizes = per_run.groupby(["group", "grouping", "subgroup"], sort=False)[["patients", "images"]].agg(["min", "max"])
             sizes.columns = [f"{a}_{b}" for a, b in sizes.columns]
@@ -295,6 +321,8 @@ class SubgroupsBuilder(SectionBuilder):
             for (group, subgroup, metric), message in notes.items():
                 doc.message(f"{group} {subgroup} {metric}: {message}")
         doc.table(summary)
+        for line in missing_lines(missing):
+            doc.text(line)
         if "forest" in self.section.plots and len(summary):
             for metric in self.section.metrics:
                 part = summary[summary["metric"] == metric].assign(
@@ -394,7 +422,8 @@ class ReportKind:
             for key in experiments:
                 saved, _ = read_saved_runs(report_paths.experiment_folders[key])
                 runs += [load_run(item.folder, experiment=key) for item in saved if run_finished(item.folder) is None]
-        attach_demographics(runs, report_paths.database_file)
+        # Папки сидов — от корня выборок этой машины и сохранённого конфига запуска (не paths.yaml).
+        attach_demographics(runs, lambda run: dataset_seed_folders(run.run, report_paths.datasets_root))
         return runs
 
 
@@ -467,7 +496,7 @@ class PngBinaryClassificationReportStep(ReportStep):
         if kind.SCOPE != "run":
             raise RuntimeError(f"вид отчёта {self.config.type} не строится в запуске")
         run = load_run(ctx.paths.run_folder)
-        attach_demographics([run], ctx.paths.database_file)
+        attach_demographics([run], lambda _: ctx.paths.dataset_folders)
         kind.build_run(run, ctx.paths.report_folder, ctx.run.experiment_name, ctx.run.description,
                        ctx.paths.database_file)
         return None

@@ -7,12 +7,13 @@
 Проверки на машине выполняются для всех запусков до начала первого:
 1 — выборки и сиды (через ``DatasetCatalog``; формат изображений не сверяется,
 решено 2026-12-08); 2 — файл предобученных весов; 3 — модель по ссылке; 4 — файл
-базы данных; 5 — эксперименты отчёта по ссылке. Нарушения собираются все и
+демографии каждой выборки, если есть блок отчёта (todo 21; файл базы больше не
+обязателен); 5 — эксперименты отчёта по ссылке. Нарушения собираются все и
 выдаются одной ``MachineCheckError``.
 
 Модуль читает диск (сохранённые конфиги других экспериментов, сертификаты
-выборок); ``utils`` импортируется только внутри проверки 1, поэтому чтение
-конфига по-прежнему не загружает ``utils`` и torch.
+выборок, файлы демографии); ``utils`` импортируется только внутри функций
+проверок, поэтому чтение конфига по-прежнему не загружает ``utils`` и torch.
 """
 
 from __future__ import annotations
@@ -213,14 +214,23 @@ def _threshold_violation(origin: TrainingOrigin, group: GroupRef, threshold_rule
 # Склейка путей
 
 
+def dataset_seed_folders(run: RunConfig, datasets_root: Path) -> dict[str, Path]:
+    """Папки сидов выборок запуска: ``datasets_root/<task>/<dataset_version>/seed_<N>`` по короткому имени.
+
+    Для отчёта вне запуска ``run`` — сохранённый конфиг запуска, ``datasets_root`` —
+    корень выборок машины, где строится отчёт (а не ``paths.yaml`` запуска).
+    """
+    if run.data is None:
+        return {}
+    return {
+        name: datasets_root / ref.task / ref.dataset_version / seed_folder_name(run.dataset_seeds[name])
+        for name, ref in run.data.catalog_datasets().items()
+    }
+
+
 def resolve_run_paths(run: RunConfig, machine: MachineFolders) -> ResolvedPaths:
     run_folder = machine.results_root / run.experiment_name / run.run_id()
-    dataset_folders: dict[str, Path] = {}
-    if run.data is not None:
-        for name, ref in run.data.catalog_datasets().items():
-            dataset_folders[name] = (
-                machine.datasets_root / ref.task / ref.dataset_version / seed_folder_name(run.dataset_seeds[name])
-            )
+    dataset_folders = dataset_seed_folders(run, machine.datasets_root)
 
     trained_model_file = patients_file = logs_folder = model_file = weights_file = None
     if run.training is not None:
@@ -268,6 +278,7 @@ def resolve_report_paths(config: ExperimentConfig, machine: MachineFolders) -> R
         folder = own_folder if report.report_scope() == "run" else own_folder / REPORT_FOLDER
         return ReportPaths(
             report_folder=folder,
+            datasets_root=machine.datasets_root,
             database_file=machine.database_file,
             experiment_folders={key: machine.results_root / name for key, name in experiments.items()},
         )
@@ -275,6 +286,7 @@ def resolve_report_paths(config: ExperimentConfig, machine: MachineFolders) -> R
         return None
     return ReportPaths(
         report_folder=own_folder / REPORT_FOLDER,
+        datasets_root=machine.datasets_root,
         database_file=machine.database_file,
         experiment_folders={config.name: own_folder},
     )
@@ -297,7 +309,13 @@ def check_run_on_machine(run: RunConfig, paths: ResolvedPaths) -> None:
     _check_1(run, paths, out)
     _check_2(run, out)
     _check_3(run, paths, out)
-    _check_4(run.report is not None, paths.database_file, out)
+    if run.report is not None:
+        _check_4(
+            [(f"data.datasets.{name}", name, run.dataset_seeds[name], folder)
+             for name, folder in paths.dataset_folders.items()],
+            out,
+            report_certificate_problems=False,
+        )
     if out.violations:
         raise MachineCheckError(out.violations, f"запуск {run.run_id()}")
 
@@ -421,16 +439,105 @@ def _check_3(run: RunConfig, paths: ResolvedPaths, out: _Out) -> None:
         out.add(3, "report.threshold", problem)
 
 
-def _check_4(needed: bool, database_file: Path | None, out: _Out) -> None:
-    if not needed:
-        return
-    if database_file is None or not database_file.is_file():
-        out.add(4, "report", f"файла базы данных нет: {database_file}")
+@dataclass(frozen=True)
+class SeedDemographics:
+    """Файл демографии выборки по сертификату сида.
+
+    ``path`` — путь из ``storage.demographics`` (``None``, если сертификат не прочитан
+    или ссылки нет); ``problem`` — описание проблемы или ``None``;
+    ``certificate_read`` — сертификат прочитан (иначе о нём сообщает проверка 1).
+    """
+
+    path: Path | None
+    problem: str | None
+    certificate_read: bool
+
+
+def seed_demographics(seed_folder: Path, *, verify: bool = True) -> SeedDemographics:
+    """Файл демографии выборки по папке сида: ссылка в сертификате, файл, справка и sha256 (todo 21).
+
+    ``verify=False`` — только ссылка из сертификата, без проверки файла.
+    """
+    from utils.data_repository_utils import DatasetLoader
+    from utils.dataset_demographics import verify_demographics
+
+    certificate = seed_folder / "config" / "certificate.yaml"
+    if not certificate.is_file():
+        return SeedDemographics(None, f"нет сертификата сида: {certificate}", False)
+    try:
+        dataset = DatasetLoader(validate_paths=False).load(certificate)
+    except Exception as error:  # noqa: BLE001  непрочитанный сертификат — проблема, а не падение
+        return SeedDemographics(None, f"сертификат {certificate} не прочитан: {error}", False)
+    path = dataset.demographics_path
+    if path is None:
+        return SeedDemographics(
+            None,
+            f"в сертификате {certificate} нет ссылки storage.demographics (schema_version "
+            f"{dataset.schema_version}): выполните ячейку Demographics и разовую ячейку ссылок nb_datasplit",
+            True,
+        )
+    if not verify:
+        return SeedDemographics(path, None, True)
+    if not path.is_file():
+        return SeedDemographics(path, f"файла демографии нет: {path} (ссылка из {certificate})", True)
+    try:
+        verify_demographics(path)
+    except Exception as error:  # noqa: BLE001  нет справки или хеш не совпал — нарушение
+        return SeedDemographics(path, str(error), True)
+    return SeedDemographics(path, None, True)
+
+
+def _check_4(
+    datasets: Iterable[tuple[str, str, int, Path]],
+    out: _Out,
+    *,
+    report_certificate_problems: bool,
+) -> None:
+    """Файл демографии каждой выборки (место, короткое имя, сид, папка сида); папка сида проверяется один раз.
+
+    ``report_certificate_problems=False`` — в проверке запуска: о ненайденном или
+    непрочитанном сертификате уже сообщает проверка 1.
+    """
+    seen: set[Path] = set()
+    for place, name, seed, folder in datasets:
+        key = folder.resolve()
+        if key in seen:
+            continue
+        seen.add(key)
+        found = seed_demographics(folder)
+        if found.problem is None or (not found.certificate_read and not report_certificate_problems):
+            continue
+        out.add(4, place, f"выборка {name}, сид {seed} ({folder}): {found.problem}")
+
+
+def _report_datasets(config: ExperimentConfig, paths: ReportPaths) -> list[tuple[str, str, int, Path]]:
+    """Выборки всех запусков, из которых отчёт берёт выходы.
+
+    Свой эксперимент — запуски из разворачивания конфига (незавершённые ещё не
+    сохранены); отчёт по ссылке — сохранённые конфиги запусков экспериментов из
+    ``experiments``. Папки сидов — от ``paths.datasets_root``.
+    """
+    report = config.report
+    experiments = None if report is None else report.referenced_experiments()
+    result: list[tuple[str, str, int, Path]] = []
+    if experiments is None:
+        for run in config.expand_runs():
+            for name, folder in dataset_seed_folders(run, paths.datasets_root).items():
+                result.append((f"data.datasets.{name}", name, run.dataset_seeds[name], folder))
+        return result
+    for key, experiment in experiments.items():
+        saved, _ = read_saved_runs(paths.experiment_folders[key])  # ошибки чтения сообщает проверка 5
+        for item in saved:
+            for name, folder in dataset_seed_folders(item.run, paths.datasets_root).items():
+                result.append(
+                    (f"report.experiments.{key}", f"{name} эксперимента {experiment}", item.run.dataset_seeds[name], folder)
+                )
+    return result
 
 
 def check_report_on_machine(config: ExperimentConfig, paths: ReportPaths) -> None:
     out = _Out()
-    _check_4(True, paths.database_file, out)
+    _check_4(_report_datasets(config, paths), out, report_certificate_problems=True)
     _check_5(config, paths, out)
     if out.violations:
         raise MachineCheckError(out.violations, f"отчёт эксперимента {config.name}")
@@ -497,13 +604,16 @@ def _check_5(config: ExperimentConfig, paths: ReportPaths, out: _Out) -> None:
 __all__ = [
     "MachineCheckError",
     "SavedRun",
+    "SeedDemographics",
     "check_report_on_machine",
     "check_run_on_machine",
     "machine_check",
+    "dataset_seed_folders",
     "read_saved_runs",
     "resolve_report_paths",
     "resolve_run_paths",
     "run_finished",
     "run_folder_name",
+    "seed_demographics",
     "training_origin",
 ]

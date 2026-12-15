@@ -116,6 +116,11 @@ class DatasetVersion:
     splits: Mapping[SplitNames, DatasetSplit]
     certificate: Mapping[str, Any]
 
+    # demographics.csv of the version from storage.demographics
+    # (schema 1.2, todo 21); None for certificates 1.0 and 1.1. Its
+    # existence is not checked here: machine check 4 reports it.
+    demographics_path: Path | None = None
+
     @property
     def key(self) -> DatasetKey:
         """
@@ -515,6 +520,20 @@ class DatasetLoader:
             field_name="storage.data_root",
         )
 
+        # Not checked even with validate_paths: a missing demographics
+        # file is reported by machine check 4, not as an unreadable
+        # certificate (check 1).
+        demographics_reference = storage_section.get("demographics")
+        demographics_path = (
+            None
+            if demographics_reference is None
+            else self._resolve_path_reference(
+                demographics_reference,
+                base_directory=config_root,
+                field_name="storage.demographics",
+            )
+        )
+
         if self.validate_paths:
             if not csv_root.is_dir():
                 raise DatasetPathError(
@@ -661,6 +680,7 @@ class DatasetLoader:
             data_root=data_root,
             splits=splits,
             certificate=certificate,
+            demographics_path=demographics_path,
         )
 
     @staticmethod

@@ -155,6 +155,25 @@ def test_new_runs_write_folder_files_and_status(e1, machine, resources):
     assert (summary.report_paths.report_folder / "summary.txt").is_file()
 
 
+def test_provenance_records_demographics_hash(e1, machine, resources):
+    from utils.dataset_demographics import file_sha256 as sha256
+
+    summary = ExperimentManager(e1, machine, resources).run()
+    folder = summary.paths["dataset_main-002_training_042"].run_folder
+    provenance = yaml.safe_load((folder / "provenance.yaml").read_text(encoding="utf-8"))
+    csv_path = machine.datasets_root / "domain-detection" / "v1.0.0" / "demographics.csv"
+    assert provenance["inputs"]["demographics"] == {"main": sha256(csv_path)}
+
+
+def test_database_file_is_optional(e1, machine, resources):
+    machine.database_file.unlink()
+    summary = ExperimentManager(e1, machine, resources).run()
+    assert summary.failed == {} and len(summary.finished_runs()) == 3
+    folder = summary.paths["dataset_main-001_training_042"].run_folder
+    provenance = yaml.safe_load((folder / "provenance.yaml").read_text(encoding="utf-8"))
+    assert provenance["inputs"]["database_file"] is None
+
+
 def test_database_hash_is_computed_once(e1, machine, resources, monkeypatch):
     hashed = []
     original = manager_module.file_sha256
@@ -258,7 +277,8 @@ def test_unreadable_status_is_corrupted_state(e1, machine, resources):
 
 
 def test_machine_check_errors_before_first_run(e1, machine, resources):
-    machine.database_file.unlink()
+    # Проверка 4 (todo 21): нет файла демографии выборки; база больше не обязательна.
+    (machine.datasets_root / "domain-detection" / "v1.0.0" / "demographics.csv").unlink()
     with pytest.raises(ExecutionError, match="проверка на машине 4"):
         ExperimentManager(e1, machine, resources).run()
     assert not (machine.results_root / "a1_e1_pean_tiny").exists()

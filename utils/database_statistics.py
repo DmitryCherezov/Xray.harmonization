@@ -1049,7 +1049,6 @@ _SQLITE_PARAMETER_CHUNK = 900
 
 def get_dataset_split_demographics(
     dataset,
-    db_path: str | Path,
 ) -> pd.DataFrame:
     """
     Collect sex and age of every unique patient in one dataset split.
@@ -1057,11 +1056,17 @@ def get_dataset_split_demographics(
     dataset is a DatasetVersion from utils.data_repository_utils, for
     example dataset_catalog.get(..., seed=1). Patient IDs are read from
     the image filenames in its training, validation, and test CSV files.
-    Sex and age are read from the patients table of the database.
+    Sex and age are read from the demographics file of the dataset
+    version (demographics.csv, referenced by storage.demographics in the
+    certificate, todo 21), not from the database. The file must match
+    the sha256 recorded in demographics.yaml next to it.
 
     Age is anchor_age: the age of the patient in the anchor year of
     MIMIC-IV, not the age at the time of the X-ray study. Patients older
     than 89 have anchor_age 91 in MIMIC-IV.
+
+    A patient of the split CSV files without a row in the demographics
+    file is an error.
 
     Returns
     -------
@@ -1073,8 +1078,29 @@ def get_dataset_split_demographics(
             gender      "M", "F", or None if not defined
             anchor_age  integer age, or None if not defined
     """
+    from utils.dataset_demographics import (
+        read_dataset_demographics,
+        verify_demographics,
+    )
     from utils.image_filenames import filename_format_of, parse_image_filename
     from utils.templates_split import SplitNames
+
+    demographics_path = getattr(dataset, "demographics_path", None)
+
+    if demographics_path is None:
+        raise ValueError(
+            "The dataset certificate has no storage.demographics reference "
+            f"({dataset.certificate_path}). Run the Demographics cell and "
+            "link the file to the seed certificates (link_demographics)."
+        )
+
+    if not Path(demographics_path).is_file():
+        raise FileNotFoundError(
+            f"Demographics file of the dataset was not found: "
+            f"{demographics_path}. Run the Demographics cell first."
+        )
+
+    verify_demographics(demographics_path)
 
     filename_format = filename_format_of(dataset.certificate)
     rows: list[dict[str, object]] = []
@@ -1120,31 +1146,19 @@ def get_dataset_split_demographics(
             f"{examples}"
         )
 
-    subject_ids = patients_df["subject_id"].tolist()
-    demographic_parts: list[pd.DataFrame] = []
+    demographics_df = read_dataset_demographics(demographics_path)[
+        ["subject_id", "gender", "anchor_age"]
+    ]
 
-    with sqlite3.connect(db_path) as conn:
-        for start in range(0, len(subject_ids), _SQLITE_PARAMETER_CHUNK):
-            chunk = subject_ids[start:start + _SQLITE_PARAMETER_CHUNK]
-            placeholders = ", ".join("?" for _ in chunk)
-
-            demographic_parts.append(
-                pd.read_sql_query(
-                    f"""
-                        SELECT subject_id, gender, anchor_age
-                        FROM patients
-                        WHERE subject_id IN ({placeholders})
-                    """,
-                    conn,
-                    params=chunk,
-                )
-            )
-
-    demographics_df = (
-        pd.concat(demographic_parts, ignore_index=True)
-        if demographic_parts
-        else pd.DataFrame(columns=["subject_id", "gender", "anchor_age"])
+    missing = sorted(
+        set(patients_df["subject_id"]) - set(demographics_df["subject_id"])
     )
+
+    if missing:
+        raise ValueError(
+            f"{len(missing)} patients of the split are missing from the "
+            f"demographics file {demographics_path}: {missing[:10]}"
+        )
 
     result = patients_df.merge(
         demographics_df,

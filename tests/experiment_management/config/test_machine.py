@@ -147,6 +147,7 @@ def test_resolve_report_paths(e1, rich, ref_exp, parse_dict, machine):
     own = parse_dict(e1).resolve_report_paths(machine)
     assert own == ReportPaths(
         report_folder=machine.results_root / "a1_e1_pean_tiny" / "report",
+        datasets_root=machine.datasets_root,
         database_file=machine.database_file,
         experiment_folders={"a1_e1_pean_tiny": machine.results_root / "a1_e1_pean_tiny"},
     )
@@ -154,7 +155,9 @@ def test_resolve_report_paths(e1, rich, ref_exp, parse_dict, machine):
     by_reference = parse_dict(ref_exp).resolve_report_paths(machine)
     assert by_reference.report_folder == machine.results_root / "a1_e1_pean_tiny_report_v2" / "report"
     assert by_reference.experiment_folders == {"x": machine.results_root / "a1_e1_pean_tiny"}
-    assert set(by_reference.to_dict()) == {"report_folder", "database_file", "experiment_folders"}
+    assert by_reference.datasets_root == machine.datasets_root
+    assert set(by_reference.to_dict()) == {"report_folder", "datasets_root", "database_file", "experiment_folders"}
+    assert by_reference.to_dict()["datasets_root"] == str(machine.datasets_root)
 
 
 # --- проверки на машине 1, 2, 4 --------------------------------------------
@@ -214,10 +217,84 @@ def test_check_2_imagenet_weights_not_supported_yet(rich, parse_dict, machine):
     assert any(v.check == M(2) and "todo 6" in v.message for v in info.value.violations)
 
 
-def test_check_4_missing_database(e1, parse_dict, ready):
+# --- проверка на машине 4: файл демографии выборки (todo 21) ----------------
+
+E1_VERSION = ("domain-detection", "v1.0.0")
+
+
+def _version_folder(machine: MachineFolders) -> Path:
+    return machine.datasets_root.joinpath(*E1_VERSION)
+
+
+def _edit_certificate(machine: MachineFolders, seed: int, edit) -> None:
+    path = _version_folder(machine) / f"seed_{seed}" / "config" / "certificate.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    edit(data)
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_check_4_database_not_required(e1, parse_dict, ready):
     ready.database_file.unlink()
+    for run in parse_dict(e1).expand_runs():
+        run.check_on_machine(run.resolve_paths(ready))
+
+
+def test_check_4_no_reference_in_certificate(e1, parse_dict, ready):
+    _edit_certificate(ready, 1, lambda data: data["storage"].pop("demographics"))
     run = parse_dict(e1).expand_runs()[0]
-    expect_machine_error(lambda: run.check_on_machine(run.resolve_paths(ready)), "файла базы данных нет", M(4))
+    expect_machine_error(
+        lambda: run.check_on_machine(run.resolve_paths(ready)), "storage.demographics", "main", "сид 1", "seed_1", M(4)
+    )
+
+
+def test_check_4_reference_to_missing_file(e1, parse_dict, ready):
+    _edit_certificate(ready, 1, lambda data: data["storage"].update(demographics="../../missing.csv"))
+    run = parse_dict(e1).expand_runs()[0]
+    expect_machine_error(
+        lambda: run.check_on_machine(run.resolve_paths(ready)), "файла демографии нет", "missing.csv", "сид 1", M(4)
+    )
+
+
+def test_check_4_info_missing(e1, parse_dict, ready):
+    (_version_folder(ready) / "demographics.yaml").unlink()
+    run = parse_dict(e1).expand_runs()[0]
+    expect_machine_error(lambda: run.check_on_machine(run.resolve_paths(ready)), "demographics.yaml", "main", M(4))
+
+
+def test_check_4_hash_differs(e1, parse_dict, ready):
+    csv_path = _version_folder(ready) / "demographics.csv"
+    csv_path.write_text(csv_path.read_text(encoding="utf-8") + "1,F,50,2150,,0\n", encoding="utf-8")
+    run = parse_dict(e1).expand_runs()[0]
+    expect_machine_error(lambda: run.check_on_machine(run.resolve_paths(ready)), "sha256", "сид 1", M(4))
+
+
+def test_check_4_not_required_without_report(e1, parse_dict, ready):
+    del e1["report"]
+    (_version_folder(ready) / "demographics.csv").unlink()
+    for run in parse_dict(e1).expand_runs():
+        run.check_on_machine(run.resolve_paths(ready))
+
+
+def test_check_4_copy_is_checked_once(rich, parse_dict, machine):
+    for dataset, seeds in (("d110_pleural_effusion", (3,)), ("s120_pleural_effusion", (7,))):
+        make_dataset(
+            machine.datasets_root, dataset=dataset, task="pleural-effusion", seeds=seeds,
+            images=make_images(10, 1), image_size=8, demographics=False,
+        )
+    run = parse_dict(rich).expand_runs()[0]
+    with pytest.raises(MachineCheckError) as info:
+        run.check_on_machine(run.resolve_paths(machine))
+    fourth = [v for v in info.value.violations if v.check == M(4)]
+    assert len(fourth) == 2, fourth
+    assert sum("seed_7" in v.message for v in fourth) == 1
+
+
+def test_check_4_own_experiment_report(e1, parse_dict, ready):
+    _edit_certificate(ready, 5, lambda data: data["storage"].pop("demographics"))
+    config = parse_dict(e1)
+    expect_machine_error(
+        lambda: config.check_report_on_machine(config.resolve_report_paths(ready)), "сид 5", "storage.demographics", M(4)
+    )
 
 
 # --- проверка на машине 3: модель по ссылке ---------------------------------
@@ -394,7 +471,30 @@ def test_check_5_group_dataset_not_in_source(ref_exp, parse_dict, ready, source)
     )
 
 
-def test_check_4_report_database_missing(ref_exp, parse_dict, ready, source):
+def test_check_4_report_database_not_required(ref_exp, parse_dict, ready, source):
     ready.database_file.unlink()
     config = parse_dict(ref_exp)
-    expect_machine_error(lambda: config.check_report_on_machine(config.resolve_report_paths(ready)), M(4))
+    config.check_report_on_machine(config.resolve_report_paths(ready))
+
+
+def test_check_4_report_by_reference_source_dataset(ref_exp, parse_dict, ready, source):
+    # Запуски эксперимента-источника — сиды 1 и 2; у сида 2 нет ссылки, у сида 3 (не запуск источника) тоже.
+    _edit_certificate(ready, 2, lambda data: data["storage"].pop("demographics"))
+    _edit_certificate(ready, 3, lambda data: data["storage"].pop("demographics"))
+    config = parse_dict(ref_exp)
+    error = expect_machine_error(
+        lambda: config.check_report_on_machine(config.resolve_report_paths(ready)),
+        "сид 2", "storage.demographics", "a1_e1_pean_tiny", M(4),
+    )
+    assert "сид 3" not in str(error)
+
+
+def test_check_4_report_by_reference_hash_differs(ref_exp, parse_dict, ready, source):
+    csv_path = _version_folder(ready) / "demographics.csv"
+    csv_path.write_bytes(csv_path.read_bytes() + b"1,,,,,0\n")
+    config = parse_dict(ref_exp)
+    # Одна версия выборки на два запуска источника — одно нарушение на папку сида.
+    error = expect_machine_error(
+        lambda: config.check_report_on_machine(config.resolve_report_paths(ready)), "sha256", M(4), count=2
+    )
+    assert "сид 1" in str(error) and "сид 2" in str(error)

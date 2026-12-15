@@ -7,7 +7,7 @@ import pytest
 
 from utils.image_filenames import ImageName, filename_format_of, parse_image_filename
 
-from ..experiment_management.fake_data import make_database, make_dataset, make_images
+from ..experiment_management.fake_data import make_dataset, make_images
 
 PNG = "{pid}_{sid}_{iid}.png"
 
@@ -50,9 +50,8 @@ def test_database_statistics_uses_common_parser(tmp_path):
 
     images = make_images(10, 2)
     version = make_dataset(tmp_path, seeds=(1,), images=images, image_size=4)
-    database = make_database(tmp_path / "db.sqlite", images)
     dataset = DatasetLoader().load(version / "seed_1" / "config" / "certificate.yaml")
-    table = get_dataset_split_demographics(dataset, database)
+    table = get_dataset_split_demographics(dataset)
     assert len(table) == 10
     assert set(table["subject_id"]) == {image.subject_id for image in images}
     assert isinstance(table, pd.DataFrame)
