@@ -40,14 +40,21 @@ DOMAIN_DETECTION_DATA:   {root: cohorts, path: Xray-Harmonization/domain-detecti
 DOMAIN_DETECTION_VERSION: v1.0.0
 DOMAIN_DETECTION_SEED: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
-D90_ATELECTASIS_DIAGNOSING_DATASET:      {root: cohorts, path: Xray-Harmonization/atelectasis/d90}
-D90_CARDIOMEGALITY_DIAGNOSING_DATASET:   {root: cohorts, path: Xray-Harmonization/cardiomegality/d90}
-D90_PLEURAL_EFFUSION_DIAGNOSING_DATASET: {root: cohorts, path: Xray-Harmonization/pleural-effusion/d90}
+# Diagnostic cohorts (nb_datasplit.ipynb, «Diagnostic Cohorts»): the task
+# folder is directly under COHORTS_ROOT, as domain-detection, so that
+# experiments find <COHORTS_ROOT>/<task>/<version>/seed_<N>. The same path
+# is the config and the data folder of the cohort.
+DIAGNOSIS_VERSION: v1.0.0
+DIAGNOSIS_SEED: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
-D110_ATELECTASIS_DIAGNOSING_DATASET:      {root: cohorts, path: Xray-Harmonization/atelectasis/d110}
-D110_CARDIOMEGALITY_DIAGNOSING_DATASET:   {root: cohorts, path: Xray-Harmonization/cardiomegality/d110}
-D110_PLEURAL_EFFUSION_DIAGNOSING_DATASET: {root: cohorts, path: Xray-Harmonization/pleural-effusion/d110}
+D90_ATELECTASIS_DIAGNOSING_DATASET:      {root: cohorts, path: Xray-Harmonization/atelectasis-d90}
+D90_CARDIOMEGALY_DIAGNOSING_DATASET:     {root: cohorts, path: Xray-Harmonization/cardiomegaly-d90}
+D90_PLEURAL_EFFUSION_DIAGNOSING_DATASET: {root: cohorts, path: Xray-Harmonization/pleural-effusion-d90}
 
-S120_ATELECTASIS_DIAGNOSING_DATASET:      {root: cohorts, path: Xray-Harmonization/atelectasis/s120}
-S120_CARDIOMEGALITY_DIAGNOSING_DATASET:   {root: cohorts, path: Xray-Harmonization/cardiomegality/s120}
-S120_PLEURAL_EFFUSION_DIAGNOSING_DATASET: {root: cohorts, path: Xray-Harmonization/pleural-effusion/s120}
+D110_ATELECTASIS_DIAGNOSING_DATASET:      {root: cohorts, path: Xray-Harmonization/atelectasis-d110}
+D110_CARDIOMEGALY_DIAGNOSING_DATASET:     {root: cohorts, path: Xray-Harmonization/cardiomegaly-d110}
+D110_PLEURAL_EFFUSION_DIAGNOSING_DATASET: {root: cohorts, path: Xray-Harmonization/pleural-effusion-d110}
+
+S120_ATELECTASIS_DIAGNOSING_DATASET:      {root: cohorts, path: Xray-Harmonization/atelectasis-s120}
+S120_CARDIOMEGALY_DIAGNOSING_DATASET:     {root: cohorts, path: Xray-Harmonization/cardiomegaly-s120}
+S120_PLEURAL_EFFUSION_DIAGNOSING_DATASET: {root: cohorts, path: Xray-Harmonization/pleural-effusion-s120}

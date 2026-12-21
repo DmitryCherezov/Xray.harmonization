@@ -381,6 +381,77 @@ def filter_images(
     return dict(images_by_patient)
 
 
+def merge_image_dictionaries(
+    *dictionaries: dict[int, list[str]],
+) -> dict[int, list[str]]:
+    """
+    Union of image dictionaries {subject_id: [file paths]} by patient.
+
+    Each image path occurs once (a study may carry several of the
+    merged labels). The order is the same as in filter_images: patients
+    by subject_id, images of a patient by file path. The inputs are not
+    modified.
+    """
+    merged: defaultdict[int, set[str]] = defaultdict(set)
+
+    for dictionary in dictionaries:
+        for subject_id, paths in dictionary.items():
+            merged[int(subject_id)].update(str(path) for path in paths)
+
+    return {
+        subject_id: sorted(merged[subject_id])
+        for subject_id in sorted(merged)
+    }
+
+
+def filter_images_any_condition(
+    db_path: str | Path,
+    kvp: float,
+    detector_type: DetectorType,
+    mas_range: Sequence[float],
+    clinical_conditions: Sequence[ClinicalCondition],
+    view: View,
+) -> dict[int, list[str]]:
+    """
+    Images of one acquisition domain where at least one of the findings
+    in clinical_conditions equals 1 (other labels are not restricted).
+
+    Used for the merged cardiac class of the diagnostic cohorts:
+    cardiomegaly = 1 OR enlarged_cardiomediastinum = 1. One filter_images
+    call per finding; the results are merged with
+    merge_image_dictionaries (no repeated images, same order as
+    filter_images). ClinicalCondition.HEALTHY is not a finding and is
+    rejected.
+    """
+    conditions = [
+        ClinicalCondition(condition)
+        for condition in clinical_conditions
+    ]
+
+    if not conditions:
+        raise ValueError("clinical_conditions пуст: нужна хотя бы одна болезнь.")
+
+    if ClinicalCondition.HEALTHY in conditions:
+        raise ValueError(
+            "ClinicalCondition.HEALTHY is not a finding: use filter_images "
+            "for the healthy class."
+        )
+
+    return merge_image_dictionaries(
+        *(
+            filter_images(
+                db_path,
+                kvp,
+                detector_type,
+                mas_range,
+                condition,
+                view,
+            )
+            for condition in conditions
+        )
+    )
+
+
 def filter_patients(
     images_dict_1: dict[int, list[str]],
     images_dict_2: dict[int, list[str]],

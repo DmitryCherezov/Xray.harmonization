@@ -35,17 +35,21 @@ class DataSetsSettings:
     domain_detection_version: str
     domain_detection_seed: tuple[int, ...]
 
-    ### Need to update the rest of the datasets
+    # Diagnostic cohorts: config and data folder of each cohort
+    # (<COHORTS_ROOT>/<task>), common version and split seeds.
+    diagnosis_version: str
+    diagnosis_seed: tuple[int, ...]
+
     d90_atelectasis_diagnosing_dataset: Path
-    d90_cardiomegality_diagnosing_dataset: Path
+    d90_cardiomegaly_diagnosing_dataset: Path
     d90_pleural_effusion_diagnosing_dataset: Path
 
     d110_atelectasis_diagnosing_dataset: Path
-    d110_cardiomegality_diagnosing_dataset: Path
+    d110_cardiomegaly_diagnosing_dataset: Path
     d110_pleural_effusion_diagnosing_dataset: Path
 
     s120_atelectasis_diagnosing_dataset: Path
-    s120_cardiomegality_diagnosing_dataset: Path
+    s120_cardiomegaly_diagnosing_dataset: Path
     s120_pleural_effusion_diagnosing_dataset: Path
 
     @classmethod
@@ -106,16 +110,23 @@ class DataSetsSettings:
                 'DOMAIN_DETECTION_SEED',
             ),
 
+            diagnosis_version = str(conf.get('DIAGNOSIS_VERSION')),
+
+            diagnosis_seed = _parse_seeds(
+                conf.get('DIAGNOSIS_SEED'),
+                'DIAGNOSIS_SEED',
+            ),
+
             d90_atelectasis_diagnosing_dataset = resolve('D90_ATELECTASIS_DIAGNOSING_DATASET'),
-            d90_cardiomegality_diagnosing_dataset = resolve('D90_CARDIOMEGALITY_DIAGNOSING_DATASET'),
+            d90_cardiomegaly_diagnosing_dataset = resolve('D90_CARDIOMEGALY_DIAGNOSING_DATASET'),
             d90_pleural_effusion_diagnosing_dataset = resolve('D90_PLEURAL_EFFUSION_DIAGNOSING_DATASET'),
 
             d110_atelectasis_diagnosing_dataset = resolve('D110_ATELECTASIS_DIAGNOSING_DATASET'),
-            d110_cardiomegality_diagnosing_dataset = resolve('D110_CARDIOMEGALITY_DIAGNOSING_DATASET'),
+            d110_cardiomegaly_diagnosing_dataset = resolve('D110_CARDIOMEGALY_DIAGNOSING_DATASET'),
             d110_pleural_effusion_diagnosing_dataset = resolve('D110_PLEURAL_EFFUSION_DIAGNOSING_DATASET'),
 
             s120_atelectasis_diagnosing_dataset = resolve('S120_ATELECTASIS_DIAGNOSING_DATASET'),
-            s120_cardiomegality_diagnosing_dataset = resolve('S120_CARDIOMEGALITY_DIAGNOSING_DATASET'),
+            s120_cardiomegaly_diagnosing_dataset = resolve('S120_CARDIOMEGALY_DIAGNOSING_DATASET'),
 
             s120_pleural_effusion_diagnosing_dataset = resolve('S120_PLEURAL_EFFUSION_DIAGNOSING_DATASET')
 
