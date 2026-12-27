@@ -167,7 +167,7 @@ def _datasets_table(results: list[RunResult]) -> pd.DataFrame:
         folders = run.paths.get("dataset_folders", {})
         for name, ref in run.run.data.catalog_datasets().items():
             folder = Path(folders.get(name, "."))
-            documents = sorted(p.name for p in folder.parent.glob("*.pdf")) if folder.parent.is_dir() else []
+            documents = sorted(p.name for p in (folder / "config").glob("*.pdf"))
             rows.append({
                 "запуск": run.run_id, "выборка": name, "в каталоге": ref.dataset, "задача": ref.task,
                 "версия": ref.dataset_version, "сид": run.run.dataset_seeds[name],

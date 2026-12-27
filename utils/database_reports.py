@@ -101,6 +101,7 @@ def generate_aquisition_pdf_report(
     """
 
     output_pdf_path = Path(output_pdf_path)
+    output_pdf_path.parent.mkdir(parents=True, exist_ok=True)
 
     doc = SimpleDocTemplate(
         str(output_pdf_path),
@@ -430,6 +431,7 @@ def generate_disease_aquisition_pdf_report(
     """
 
     output_pdf_path = Path(output_pdf_path)
+    output_pdf_path.parent.mkdir(parents=True, exist_ok=True)
 
     doc = SimpleDocTemplate(
         str(output_pdf_path),

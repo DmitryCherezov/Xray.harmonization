@@ -99,7 +99,7 @@ Thus:
 | No disease columns equal `1.0`   | No positive NLP-detected labels, but not necessarily a normal patient                                          |
 
 
-Control studies were defined as studies without positive CheXpert labels for the analyzed disease categories.
+Control (healthy) studies were defined as studies in which all 12 CheXpert disease labels are explicitly `0.0`. Studies with a positive, uncertain (`-1.0`) or missing disease label are not used as controls. `No Finding` and `Support Devices` are not part of this rule.
 
 ## 4. Database
 
@@ -127,7 +127,7 @@ The SQLite code for DB creation (used in this project) is stored in ./sql_script
 
 ## 5. Code Description
 
-To download the dataset use `python/download_data.ipynb`. It is important to note that you have to get an access to the data prior start downloading.
+To download the dataset use `nb_download_data.ipynb`. It is important to note that you have to get an access to the data prior start downloading.
 
 ### 5.1 Dataset Creation
 
@@ -152,6 +152,120 @@ Based on radiologist feedback, several MIMIC-CXR labels have substantial clinica
 
 #### 5.5.4 Image Size Impact on Harmonization
 
+
+
+### 5.6 Installation
+
+Python 3.11.9 and [Poetry](https://python-poetry.org/) are required. PyTorch is installed from the CUDA 12.8 index.
+
+```
+poetry install
+poetry run jupyter notebook
+```
+
+Run all commands from the repository root (the folder with `pyproject.toml`) and all Python commands through `poetry run`.
+
+**Folders of the computer.** The base folders are set once in the `ROOTS` dictionary, in the first code cell of a notebook. `config/default.yaml` stores only paths relative to them:
+
+| Root | Contents |
+|---|---|
+| `datasets` | downloaded MIMIC-IV, MIMIC-CXR, MIMIC-CXR-JPG |
+| `database` | SQLite database |
+| `cohorts` | prepared datasets |
+| `results` | results of the experiments |
+| `pretrained` | external weights (optional, not used yet) |
+
+### 5.7 Prepared Datasets
+
+Datasets are prepared once, before the experiments, in `nb_datasplit.ipynb`:
+
+1. **Selection** of images by view, detector, kVp, exposure (0–6.9 mAs) and diagnosis. Patients present in both classes are removed from the larger class.
+2. **Conversion** of DICOM to 8-bit PNG: min–max scaling, histogram equalization, resizing to 224×224.
+3. **Demographics**: sex, age and race of the patients are saved to `demographics.csv`.
+4. **Splits**: training, validation and test by patient, one folder per seed (10 seeds). Training has an equal number of patients in both classes; validation and test do not.
+5. **PDF reports**: dataset passport and population report.
+
+| Task | Label 0 | Label 1 |
+|---|---|---|
+| Domain detection | healthy, PA, DIRECT, 110 kVp (D110) | healthy, PA, SCINTILLATOR, 120 kVp (S120) |
+| Diagnosis, separately for D110 and S120 | healthy | atelectasis, cardiomegaly (with enlarged cardiomediastinum), or pleural effusion |
+
+The same diagnostic datasets are defined for AP, DIRECT, 90 kVp (D90). They are intended for testing only.
+
+A dataset version is stored as:
+
+```
+<cohorts>/Xray-Harmonization/<task>/<version>/
+  images/                converted images, shared by all seeds
+  demographics.csv
+  seed_<N>/config/       certificate.yaml, csv/ with the split files, PDF reports
+```
+
+### 5.8 Experiments
+
+An experiment is described by one YAML file in `experiment_configs/` and executed by the package `experiment_management`. The config has five blocks: **data → harmonization → training → performance → report**. It is expanded into runs, one for each set of seeds.
+
+```python
+from experiment_management.config import ConfigParser, MachineFolders
+from experiment_management.execution import ExperimentManager, MachineResources
+
+machine = MachineFolders.build("default", roots=ROOTS)
+config = ConfigParser().parse("experiment_configs/a1_e1_pean_tiny_smoke.yaml")
+resources = MachineResources(accelerator="gpu", devices=1, num_workers=4,
+                             eval_batch_size=64, log_every_n_steps=50)
+summary = ExperimentManager(config, machine, resources).run()
+```
+
+- `a1_e1_pean_tiny_smoke.yaml` is a dry run without training: it checks data, outputs and the report.
+- `a1_e1_pean_tiny.yaml` is the full domain-detection experiment: 10 splits, PEAN Tiny (50K parameters).
+
+Each run is saved in `<results>/<experiment>/<run>/` with its config, git commit, input hashes, model and one logit per image. Metrics are computed from these logits, so a report can be rebuilt without retraining. Finished runs are skipped when the experiment is started again.
+
+**Not implemented yet:** harmonization methods, ImageNet weights in experiments, external models, subgroups by race.
+
+Documentation:
+
+- [docs/config_manual.md](docs/config_manual.md): how to write a config, all blocks and parameters.
+- [docs/reports_manual.md](docs/reports_manual.md): how to set up and read reports.
+
+### 5.9 Repository Structure
+
+| Folder | Contents |
+|---|---|
+| `config/` | paths and dataset settings |
+| `docs/` | manuals |
+| `diagrams/` | design of the experiment system (in Russian), table descriptions |
+| `experiment_configs/` | configs of the experiments |
+| `experiment_management/` | `config/` reads and checks configs, `execution/` runs them and builds reports |
+| `mimic_download/` | integrity check and repair of the MIMIC-CXR download |
+| `reports/` | PDF reports on the database and datasets |
+| `sql_scripts/` | database schema |
+| `tests/` | unit tests |
+| `utils/` | database, dataset preparation, statistics, models |
+
+### 5.10 Tests
+
+```
+poetry run pytest
+```
+
+The tests use temporary folders and generated files; the MIMIC data are not needed.
+
+### 5.11 Notebooks
+
+Run the notebooks in this order:
+
+| # | Notebook | What it does | Needs |
+|---|---|---|---|
+| 1 | `nb_download_data.ipynb` | downloads MIMIC-IV, MIMIC-CXR and the MIMIC-CXR-JPG labels, checks checksums | PhysioNet access |
+| 2 | `nb_create_database.ipynb` | extracts acquisition parameters from DICOM, corrects the CSV files, creates and fills the SQLite database | 1 |
+| 3 | `nb_statistics.ipynb` | statistics of acquisition parameters and diagnoses, PDF reports; optional for the next steps | 2 |
+| 4 | `nb_datasplit.ipynb` | prepares the datasets (section 5.7) | 2 |
+| 5 | `nb_experiments.ipynb` | runs an experiment from a config (section 5.8) | 4 |
+
+- `nb_model_training.ipynb` is an early prototype of model training. It is not needed for the experiments.
+- `nb_download_data.ipynb` does not define `ROOTS` yet. Add it as in the other notebooks and pass `roots=ROOTS` to `DataSetsSettings.build` (two cells).
+- If the MIMIC-CXR download was interrupted, use the scripts in [mimic_download](mimic_download/README.md) (instructions in Russian).
 
 
 ## 6. Contacts

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pandas as pd
 import pytest
 import yaml
@@ -11,7 +13,7 @@ from experiment_management.execution import registry
 from experiment_management.execution.report import PngBinaryClassificationReportStep
 from experiment_management.execution.report.compute import compute_run
 from experiment_management.execution.report.data import ReportRun, attach_demographics, read_demographics
-from experiment_management.execution.report.kinds import ReportSettings, write_run_report, write_runs_report
+from experiment_management.execution.report.kinds import ReportSettings, _datasets_table, write_run_report, write_runs_report
 
 from .conftest import deep
 from .test_training import UNTRAINED
@@ -133,6 +135,41 @@ def test_read_demographics_copy_uses_same_file(e1_dict, parse_config, tmp_path):
     main = table[table["dataset"] == "main"].set_index("patient_id")[["sex", "age"]]
     copy = table[table["dataset"] == "Mcopy"].set_index("patient_id")[["sex", "age"]]
     assert main.equals(copy)
+
+
+# --- паспорт и популяция выборки в паспорте отчёта (todo 22) ------------------
+
+
+def _datasets_table_of_seeds(e1_dict, parse_config, tmp_path, pdf_seeds: tuple[int, ...]) -> pd.DataFrame:
+    """Таблица выборок двух запусков (сиды 1 и 2); PDF лежат в ``seed_<N>/config`` сидов ``pdf_seeds``."""
+    from ..fake_data import make_dataset, make_images
+
+    version = make_dataset(tmp_path / "cohorts", seeds=(1, 2), images=make_images(10, 1), image_size=4)
+    for seed in pdf_seeds:
+        for name in ("passport.pdf", "population.pdf"):
+            (version / f"seed_{seed}" / "config" / name).write_bytes(b"%PDF-1.4")
+    results = []
+    for run in parse_config(_smoke(e1_dict)).expand_runs()[:2]:
+        folder = version / f"seed_{run.dataset_seeds['main']}"
+        paths = {"dataset_folders": {"main": str(folder)}}
+        results.append(SimpleNamespace(run=ReportRun(run.run_id(), tmp_path, run, pd.DataFrame(), "0" * 64, {}, paths, {})))
+    return _datasets_table(results).set_index("сид")
+
+
+def test_datasets_table_names_passport_and_population(e1_dict, parse_config, tmp_path):
+    table = _datasets_table_of_seeds(e1_dict, parse_config, tmp_path, (1, 2))
+    assert list(table["паспорт и популяция"]) == ["passport.pdf, population.pdf"] * 2
+
+
+def test_datasets_table_without_pdf(e1_dict, parse_config, tmp_path):
+    table = _datasets_table_of_seeds(e1_dict, parse_config, tmp_path, ())
+    assert list(table["паспорт и популяция"]) == ["не найдены"] * 2
+
+
+def test_datasets_table_pdf_of_one_seed_only(e1_dict, parse_config, tmp_path):
+    table = _datasets_table_of_seeds(e1_dict, parse_config, tmp_path, (2,))
+    assert table.loc[1, "паспорт и популяция"] == "не найдены"
+    assert table.loc[2, "паспорт и популяция"] == "passport.pdf, population.pdf"
 
 
 def test_report_without_database_file(e1_dict, parse_config, machine, resources):

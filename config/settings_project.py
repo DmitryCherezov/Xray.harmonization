@@ -17,6 +17,7 @@ class ProjectPaths:
     databases: Path
     sql_scripts: Path
     data: Path
+    reports: Path
 
     @classmethod
     def build(cls) -> "ProjectPaths":
@@ -27,6 +28,7 @@ class ProjectPaths:
             databases=root / "databases",
             sql_scripts=root / "sql_scripts",
             data=root / "data",
+            reports=root / "reports",
         )
 
 
